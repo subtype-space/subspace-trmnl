@@ -106,7 +106,8 @@ function showProgressPct(f: FlightDisplayData): boolean {
 
 function formatFlightCode(f: FlightDisplayData): { airlineName: string; flightCode: string } {
   const airlineCode = f.airlineIata || ''
-  const airlineName = AIRLINE_NAMES[airlineCode] ?? (airlineCode || f.flightIata)
+  // No airline code (tail lookups, GA aircraft): falling back to flightIata would print the code twice.
+  const airlineName = AIRLINE_NAMES[airlineCode] ?? (airlineCode || (f.byTail ? 'Aircraft' : ''))
   const flightCode =
     airlineCode && f.flightIata.startsWith(airlineCode)
       ? `${airlineCode} ${f.flightIata.slice(airlineCode.length)}`
@@ -142,6 +143,9 @@ export function renderMarkup(
 
   if (!flight) {
     return renderEmptyMarkup(variant, emptyMessage)
+  }
+  if (flight.notFound) {
+    return renderNotFoundMarkup(flight, variant)
   }
 
   const lastUpdated = flight.lastUpdated
@@ -278,7 +282,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
     <div class="flight-top${f.airlineIcao ? '' : ' flight-top--no-logo'}">
       ${logoHtml(f, baseUrl, assetVersion)}
       <div class="flight-meta">
-        <span class="airline-name">${escapeHtml(airlineName)}</span>
+        ${airlineName ? `<span class="airline-name">${escapeHtml(airlineName)}</span>` : ''}
         <span class="flight-number">${escapeHtml(flightCode)}</span>
         <span class="flight-status">${escapeHtml(f.status)}${f.delayString ? ` <span class="flight-adherence">· ${escapeHtml(f.delayString)}</span>` : ''}</span>
         <span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>
@@ -349,7 +353,7 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
     <div class="flight-top${f.airlineIcao ? '' : ' flight-top--no-logo'}">
       ${logoHtml(f, baseUrl, assetVersion)}
       <div class="flight-meta">
-        <span class="airline-name">${escapeHtml(airlineName)}</span>
+        ${airlineName ? `<span class="airline-name">${escapeHtml(airlineName)}</span>` : ''}
         <span class="flight-number">${escapeHtml(flightCode)}</span>
         <span class="flight-status">${escapeHtml(f.status)}</span>
         <span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>
@@ -359,6 +363,38 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
     </div>
     ${detailsBlock}
   </div>`
+}
+
+// Not found: there's no route or times to show, so just the identifier and the reason, centered.
+// Data unavailable (fetch failed, nothing cached) deliberately keeps the full card instead: it's transient.
+function renderNotFoundMarkup(f: FlightDisplayData, variant: MarkupVariant): string {
+  const { airlineName, flightCode } = formatFlightCode(f)
+  const q = variant === 'quadrant'
+  const codeSize = q ? 40 : variant === 'half_horizontal' ? 48 : 64
+  const s = (px: number) => `calc(${px}px * var(--s, 1))`
+  return `
+<style>
+  .flight-nf { --s: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; flex: 1; gap: ${s(q ? 4 : 8)}; font-family: 'IBM Plex Sans', 'SF Pro Text', 'Segoe UI', sans-serif; }
+  .screen--lg .flight-nf { --s: 1.3; }
+  .view--${variant}, .view--${variant} .layout { display: flex; flex-direction: column; flex: 1; width: 100%; }
+  .nf-label { font-size: ${s(q ? 15 : 20)}; font-weight: 600; }
+  .nf-code { font-size: ${s(codeSize)}; font-weight: 800; line-height: 1; }
+  .nf-reason { font-size: ${s(q ? 18 : 24)}; font-weight: 700; margin-top: ${s(q ? 4 : 10)}; }
+</style>
+<div class="view view--${variant}">
+  <div class="layout">
+    <div class="flight-nf">
+      ${airlineName ? `<span class="nf-label">${escapeHtml(airlineName)}</span>` : ''}
+      <span class="nf-code">${escapeHtml(flightCode)}</span>
+      <span class="nf-reason">${escapeHtml(f.status)}</span>
+    </div>
+  </div>
+</div>
+
+<div class="title_bar">
+  <span class="title">Flight Tracker</span>
+</div>
+`.trim()
 }
 
 function renderEmptyMarkup(variant: MarkupVariant, message = 'Configure flights in settings'): string {
