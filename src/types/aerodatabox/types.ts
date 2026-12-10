@@ -116,6 +116,8 @@ export type FlightDisplayData = {
   minsRemaining: number | null // minutes until arrival (from "now"); null if unknown, <=0 if past
   progressPct: number | null // 0-100, null if unknown
   lastUpdated: string // relative staleness (e.g. "just now", "recently", "2h ago", "yesterday")
+  byTail?: boolean // looked up by aircraft registration; labels the header "Aircraft" when there's no airline
+  notFound?: boolean // AeroDataBox answered with no flight; renders a compact card instead of an empty route
 }
 
 export type Provider = 'apimarket' | 'rapidapi' | 'direct'

@@ -28,6 +28,30 @@ const sampleFlight: FlightDisplayData = {
 }
 
 describe('renderMarkup', () => {
+  it('renders not-found as a compact card (no route), but keeps the full card for data unavailable', () => {
+    const empty = { ...sampleFlight, airlineIcao: '', depAirport: '', arrAirport: '', depTime: '--', eta: '--', progressPct: null, minsRemaining: null }
+    const nf = renderMarkup({ ...empty, status: 'Flight not found', notFound: true }, 'full', 0, 'https://example.com')
+    expect(nf).toContain('class="flight-nf"')
+    expect(nf).toContain('UA 1074')
+    expect(nf).toContain('Flight not found')
+    expect(nf).not.toContain('<svg')
+    const unavailable = renderMarkup({ ...empty, status: 'Data unavailable' }, 'full', 0, 'https://example.com')
+    expect(unavailable).not.toContain('class="flight-nf"')
+    expect(unavailable).toContain('<svg')
+  })
+
+  it('never prints the code twice when there is no airline: "Aircraft" for tail lookups, nothing otherwise', () => {
+    const noAirline = { ...sampleFlight, flightIata: 'N12345', airlineIata: '', airlineIcao: '' }
+    for (const variant of ['full', 'half_horizontal'] as const) {
+      const tail = renderMarkup({ ...noAirline, byTail: true }, variant, 0, 'https://example.com')
+      expect(tail).toContain('<span class="airline-name">Aircraft</span>')
+      expect(tail.split('N12345').length - 1).toBe(1)
+      const num = renderMarkup(noAirline, variant, 0, 'https://example.com')
+      expect(num).not.toContain('<span class="airline-name">')
+      expect(num.split('N12345').length - 1).toBe(1)
+    }
+  })
+
   it('renders the empty-state prompt when there are no flights', () => {
     const out = renderMarkup(null, 'full', 0, 'https://example.com')
     expect(out).toContain('Configure flights')

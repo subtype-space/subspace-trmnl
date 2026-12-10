@@ -111,16 +111,19 @@ export const flightMarkupController: RequestHandler = async (req, res) => {
   // Only fetch data for the flight we're about to display (1 API call per request)
   const { searchBy, id: flightNumber } = targets[nextRotationIndex(userUuid, targets.length)]
   const airlineCode = searchBy === 'number' ? flightNumber.replace(/\d+$/, '') : ''
-  const notFound = searchBy === 'number' ? 'Flight not found' : 'No flights found for aircraft'
+  const notFound = searchBy === 'number' ? 'Flight not found' : 'No flights found'
 
   let displayData: FlightDisplayData
   try {
     const aeroFlight = await aeroClient.getFlightCached(searchBy, flightNumber)
-    displayData = aeroFlight ? buildFlightDisplayData(aeroFlight) : emptyFlightDisplay(flightNumber, airlineCode, notFound)
+    displayData = aeroFlight
+      ? buildFlightDisplayData(aeroFlight)
+      : { ...emptyFlightDisplay(flightNumber, airlineCode, notFound), notFound: true }
   } catch (e) {
     logger.warn(`[AERO] Failed to fetch data for ${flightNumber}`, String(e))
     displayData = emptyFlightDisplay(flightNumber, airlineCode, 'Data unavailable')
   }
+  displayData.byTail = searchBy === 'reg'
 
   res.json({
     markup: renderMarkup(displayData, 'full', utcOffset, baseUrl, config.api.assetVersion),
