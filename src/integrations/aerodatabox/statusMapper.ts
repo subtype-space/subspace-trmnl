@@ -253,12 +253,19 @@ export function buildFlightDisplayData(
   const schedEta = formatLocalTime(flight.arrival.scheduledTime, prefs.twelveHour)
   const delayMin = calcDelayMin(flight.arrival)
 
-  let delayString = formatDelayString(delayMin)
-  if (delayString && (status === 'Delayed' || suspended)) delayString = null
-
   // Countdowns (from now) — power the no-telemetry fallback tile (departs-in before wheels-up, arrives-in after)
   const departureMs = getDepartureUtcMs(flight)
-  const minsToDeparture = departureMs != null ? Math.round((departureMs - Date.now()) / 60_000) : null
+  const minsToDeparture = departureMs != null ? Math.ceil((departureMs - Date.now()) / 60_000) : null
+  // Expected can linger for an entire flight without telemetry. Explicit ground phases
+  // still mean we are waiting for departure, even when the schedule has slipped.
+  const awaitingDeparture =
+    isPreflight &&
+    !flight.departure.runwayTime &&
+    (flight.status !== 'Expected' || minsToDeparture == null || minsToDeparture > 0)
+  const delayString =
+    status === 'Delayed' || suspended || (likelyArrived && !flight.arrival.runwayTime)
+      ? null
+      : formatDelayString(awaitingDeparture ? depDelayMin : delayMin)
   const minsRemaining = arrivalMs != null ? Math.round((arrivalMs - Date.now()) / 60_000) : null
 
   // Last updated — prefer location reportedAtUtc (live telemetry) over flight-level lastUpdatedUtc
@@ -298,8 +305,7 @@ export function buildFlightDisplayData(
     if (progressPct == null) {
       progressPct = calcTimeBasedProgress(flight) ?? inferProgressFromStatus(flight.status)
     }
-  } else if (isPreflight && (departureMs == null || departureMs > Date.now())) {
-    // Past departure time, a pre-flight status is usually stale (e.g. long-haul with no live data), so fall through to time-based
+  } else if (awaitingDeparture) {
     progressPct = 0
   } else {
     progressPct = calcTimeBasedProgress(flight) ?? inferProgressFromStatus(flight.status)
@@ -309,8 +315,8 @@ export function buildFlightDisplayData(
     flight.status === 'Approaching' || status === 'Descending' || (isActive && minsRemaining != null && minsRemaining <= 30)
   const airportInfo: string[] = []
   if (!suspended) {
-    const point = landed || approaching ? flight.arrival : isPreflight ? flight.departure : undefined
-    if (landed && point?.baggageBelt) airportInfo.push('Baggage ' + point.baggageBelt)
+    const point = landed || approaching ? flight.arrival : awaitingDeparture ? flight.departure : undefined
+    if (flight.status === 'Arrived' && point?.baggageBelt) airportInfo.push('Baggage ' + point.baggageBelt)
     if (point?.terminal) airportInfo.push('Terminal ' + point.terminal)
     if (point?.gate && airportInfo.length < 2) airportInfo.push('Gate ' + point.gate)
   }
@@ -318,6 +324,7 @@ export function buildFlightDisplayData(
   return {
     stale,
     suspended,
+    awaitingDeparture,
     airportInfo,
     metric: prefs.metric,
     depZone: zone(flight.departure),

@@ -117,6 +117,7 @@ export const flightMarkupController: RequestHandler = async (req, res) => {
     displayData = emptyFlightDisplay(flightNumber, airlineCode, 'Data unavailable')
   }
   displayData.byTail = searchBy === 'reg'
+  if (displayData.byTail && displayData.flightIata !== flightNumber) displayData.trackedTail = flightNumber
 
   send(displayData)
   logger.info(`[AERO] Served markup for ${flightNumber} to user ${userUuid}`)
