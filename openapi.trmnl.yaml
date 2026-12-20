@@ -130,7 +130,26 @@ components:
           type: string
         flightNumbers:
           type: string
-          description: Comma-separated flight numbers, e.g. "UA804, DL123". Max 4, each matching ^[A-Z0-9]{2,3}\d{1,4}$.
+          description: Comma-separated flight numbers, e.g. "UA804, DL123". Up to 20 flights and registrations combined, each matching ^[A-Z0-9]{2,3}\d{1,4}$.
+
+        tailNumbers:
+          type: string
+          description: Comma-separated aircraft registrations
+        rotation:
+          type: string
+          enum: [all, active, pin]
+        pinned:
+          type: string
+          description: Selected target key, e.g. "number:UA804" or "reg:N12345"
+        order:
+          type: string
+          description: Comma-separated target keys in display order
+        units:
+          type: string
+          enum: [imperial, metric]
+        clock:
+          type: string
+          enum: ['12', '24']
 
     RailPredictionResponse:
       type: object
@@ -493,7 +512,7 @@ paths:
             text/plain:
               schema: { type: string }
     post:
-      summary: Saves flight tracker settings (flight numbers, max 4)
+      summary: Saves flight tracker settings (up to 20 flights and registrations combined)
       operationId: flightsManagePost
       security: []
       requestBody:

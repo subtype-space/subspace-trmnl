@@ -91,7 +91,7 @@ export const trmnlMarkupController: RequestHandler = async (req, res) => {
   }
 
   // This "subtitle" is for the active line being shown
-  const subtitleFinal = alertCount > 0 && !hasEmergency ? `${subtitle} • ${alertCount} alert(s)` : subtitle
+  const subtitleFinal = alertCount > 0 && !hasEmergency ? `${subtitle} — ${alertCount} alert(s)` : subtitle
 
   const model: MetroMarkup = { instanceName, displayLine, status, subtitleFinal, selectedLines: selected, disruption, alert, totalIncidents, utcOffset }
   res.json({

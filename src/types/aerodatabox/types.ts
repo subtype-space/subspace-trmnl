@@ -91,7 +91,7 @@ export type AeroTimeInfo = {
 export type CacheEntry = {
   data: AeroFlightContract | null
   at: number
-  status: AeroFlightStatus | null
+  expiresAt: number
 }
 
 export type FlightDisplayData = {
@@ -115,7 +115,14 @@ export type FlightDisplayData = {
   minsToDeparture: number | null // minutes until departure (from "now"); null if unknown, <=0 if departed
   minsRemaining: number | null // minutes until arrival (from "now"); null if unknown, <=0 if past
   progressPct: number | null // 0-100, null if unknown
-  lastUpdated: string // relative staleness (e.g. "just now", "recently", "2h ago", "yesterday")
+  lastUpdated: string // relative staleness (e.g. "just now", "32m ago", "2h ago", "yesterday")
+  depZone?: string
+  arrZone?: string
+  dayOffset?: number
+  airportInfo?: string[]
+  metric?: boolean
+  stale?: boolean
+  suspended?: boolean
   byTail?: boolean // looked up by aircraft registration; labels the header "Aircraft" when there's no airline
   notFound?: boolean // AeroDataBox answered with no flight; renders a compact card instead of an empty route
 }
@@ -131,9 +138,12 @@ export type CacheTtls = {
   nearDepartureWindowMs: number
 }
 
-export type TrmnlFlightSettings = {
-  user_uuid: string
-  flight_numbers?: string | null
-  tail_numbers?: string | null
-  plugin_setting_id?: number | null
+export type FlightPreferences = {
+  metric?: boolean
+  twelveHour?: boolean
+  rotation?: 'all' | 'active' | 'pin'
+  pinned?: string
+  order?: string[]
 }
+
+export type UsageEvent = 'hit' | 'negative' | 'miss' | 'failure' | 'uncertain' | 'request'

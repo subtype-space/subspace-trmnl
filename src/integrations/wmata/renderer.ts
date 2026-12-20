@@ -30,7 +30,7 @@ export function renderMarkup(m: MetroMarkup, variant: MarkupVariant): string {
   // Only for half vert set the title to refresh time, otherwise set total amount of alerts across the system
   const bottomTitleBarTitle =
     variant === 'half_vertical' || variant === 'quadrant'
-      ? `{{ "alert" | pluralize: ${escapeHtml(String(m.totalIncidents))}  }} • ${escapeHtml(m.displayLine)}`
+      ? `{{ "alert" | pluralize: ${escapeHtml(String(m.totalIncidents))}  }} — ${escapeHtml(m.displayLine)}`
       : m.totalIncidents === 0
         ? escapeHtml(m.instanceName)
         : `{{ "alert" | pluralize: ${escapeHtml(String(m.totalIncidents))}  }} across WMATA`
@@ -107,7 +107,7 @@ export function renderMarkup(m: MetroMarkup, variant: MarkupVariant): string {
     <div class="columns">
       <div class="column">
         <div class="markdown gap--large" style="text-align:center;">
-          ${variant !== 'quadrant' ? `<span class="title">${escapeHtml(m.instanceName)} • ${escapeHtml(m.displayLine)}</span>` : ``}
+          ${variant !== 'quadrant' ? `<span class="title">${escapeHtml(m.instanceName)} — ${escapeHtml(m.displayLine)}</span>` : ``}
           <div class="content-element" style="display: flex;flex-direction: column;align-items: center;justify-content: center;${variant === 'full' || variant === 'half_vertical' ? `gap: 12px;` : ``}">
           <div class="big-status">${escapeHtml(m.status)}</div>
           ${showSubtitle ? `<div class="label mt-2" style="font-size: calc(${subtitleSize} * var(--s, 1));">${escapeHtml(m.subtitleFinal)}</div>` : ``}

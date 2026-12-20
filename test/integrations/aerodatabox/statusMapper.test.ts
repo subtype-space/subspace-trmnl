@@ -27,7 +27,7 @@ describe('mapAeroStatus', () => {
     expect(mapAeroStatus('Boarding')).toBe('Boarding')
     expect(mapAeroStatus('Arrived')).toBe('Arrived')
     expect(mapAeroStatus('Canceled')).toBe('Canceled')
-    expect(mapAeroStatus('CanceledUncertain')).toBe('Canceled')
+    expect(mapAeroStatus('CanceledUncertain')).toBe('Status Unconfirmed')
     expect(mapAeroStatus('Diverted')).toBe('Diverted')
   })
 

@@ -44,6 +44,7 @@ These are required if you are running TRMNL plugins (metro or flight tracker).
 | `TRMNL_FLIGHTS_CLIENT_SECRET` | For flight plugin | OAuth 2.0 client secret paired with `TRMNL_FLIGHTS_CLIENT_ID` |
 | `AERODATABOX_API_KEY` | For flight plugin | AeroDataBox API key for the selected provider (live flight status data) |
 | `AERODATABOX_PROVIDER` | No | AeroDataBox gateway: `apimarket` (default), `rapidapi`, or `direct` |
+| `AERODATABOX_MONTHLY_UNITS` | No | Server log warning threshold (40,000 for direct, 50,000 otherwise) |
 | `AERODATABOX_ACTIVE_TTL_MIN` | No | Cache TTL in minutes for active flights (default: `30`) |
 | `AERODATABOX_SETTLED_TTL_MIN` | No | Cache TTL in minutes for arrived, canceled, or diverted flights (default: `240`) |
 | `AERODATABOX_NOT_FOUND_TTL_MIN` | No | Cache TTL in minutes for flight numbers with no result (default: `55`) |
@@ -51,6 +52,25 @@ These are required if you are running TRMNL plugins (metro or flight tracker).
 | `AERODATABOX_NEAR_DEPARTURE_WINDOW_MIN` | No | Time before departure, in minutes, that uses the near-departure TTL (default: `120`) |
 | `TRMNL_DB_PATH` | No | Path to SQLite database file (default: `./trmnl.sqlite`) |
 | `TRMNL_IP_ALLOW_PRIVATE` | No | Set to `true` to bypass TRMNL worker IP allowlist check (useful for local dev) |
+
+## Flight tracker
+
+Track up to 20 unique flight numbers and registrations combined. Settings support mixed ordering, removal, a pinned target, metric units and a 12-hour clock. Existing installations keep round-robin rotation, imperial units and a 24-hour clock. Rotation estimates assume a 15-minute device refresh. Actual timing depends on the device playlist.
+
+Active rotation gives cached active, boarding or soon-departing flights twice the weight of other entries. A refresh looks up at most one target. Airport clocks use local dates, with a signed day offset for arrivals. Gate, terminal and baggage details depend on provider coverage. If a refresh fails, the display can show labeled last known data for up to an hour after cache expiry.
+
+### Operations
+
+`GET /health/ready` checks SQLite, the public URL and completeness of enabled flight credentials. It returns 503 on failure and makes no upstream requests. The existing `/health` reports the version.
+
+SQLite stores aggregate daily counts by provider in `flight_usage`. Events include request, hit, negative, miss, failure and uncertain. Estimate daily units with this query.
+
+```sql
+SELECT day, provider, 2 * count AS estimated_units
+FROM flight_usage WHERE event = 'request' ORDER BY day DESC;
+```
+
+The server logs a warning when the UTC calendar month projection exceeds the configured limit. This estimate counts attempted lookups at two units each and may differ from provider billing, especially in a partial month. Usage and warnings stay off device screens and settings pages.
 
 # Releases
 NOTE: Releases are performed by an agent following instructions in CLAUDE.md. It is just easier to let it handle it and perform tag maintenance and cleanup.

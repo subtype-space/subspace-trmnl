@@ -62,6 +62,7 @@ function isArrived(f: FlightDisplayData): boolean {
 // Every layout that has an info row has room for the full DEPARTS IN / ARRIVING IN labels.
 // `past` marks the landed state: historical, so the row renders it quieter than a live countdown.
 function progressItem(f: FlightDisplayData): { label: string; value: string; past?: boolean } | null {
+  if (f.suspended) return null
   if (isArrived(f)) {
     // bit of a misnomer. eta resolves to actual times in priority:
     // runwayTime > revisedTime > predictedTime > scheduledTime
@@ -73,7 +74,7 @@ function progressItem(f: FlightDisplayData): { label: string; value: string; pas
     return { label: 'ARRIVED', value: f.eta !== '--' ? escapeHtml(f.eta) : 'Landed', past: true }
   }
   const countdownState = countdown(f)
-  if (countdownState.mins == null) return null
+  if (countdownState.mins == null || countdownState.mins <= 0) return null
   const label = countdownState.preDeparture ? 'DEPARTS IN' : 'ARRIVING IN'
   return { label, value: escapeHtml(formatDuration(countdownState.mins)) }
 }
@@ -81,10 +82,12 @@ function progressItem(f: FlightDisplayData): { label: string; value: string; pas
 // Live telemetry is secondary: only worth showing while airborne. On the ground (or landed)
 // altitude/speed/heading are noise, and any unknown ('--') reading is dropped rather than shown.
 function telemetryParts(f: FlightDisplayData, includeHeading: boolean): string[] {
+  if (f.suspended) return []
+  if (f.airportInfo?.length) return f.airportInfo.map((item) => escapeHtml(item))
   if (isArrived(f) || f.altitudeFt === 'Ground') return []
   const parts: string[] = []
-  if (f.altitudeFt !== '--') parts.push(`${escapeHtml(f.altitudeFt)} ft`)
-  if (f.speedMph !== '--') parts.push(`${escapeHtml(f.speedMph)} mph`)
+  if (f.altitudeFt !== '--') parts.push(`${escapeHtml(f.altitudeFt)} ${f.metric ? 'm' : 'ft'}`)
+  if (f.speedMph !== '--') parts.push(`${escapeHtml(f.speedMph)} ${f.metric ? 'km/h' : 'mph'}`)
   if (includeHeading && f.heading !== '--') parts.push(escapeHtml(f.heading))
   return parts
 }
@@ -96,7 +99,7 @@ function telemetrySpans(parts: string[]): string {
 
 // Departed but not yet landed: the remaining route switches from dotted (planned) to solid gray.
 function isInFlight(f: FlightDisplayData): boolean {
-  return !isArrived(f) && !countdown(f).preDeparture
+  return !f.suspended && !isArrived(f) && !countdown(f).preDeparture
 }
 
 // The arc's % label only means something mid-flight — 0% pre-departure and 100% after landing say nothing.
@@ -144,11 +147,12 @@ export function renderMarkup(
   if (!flight) {
     return renderEmptyMarkup(variant, emptyMessage)
   }
-  if (flight.notFound) {
+  if (flight.notFound || flight.status === 'Data unavailable') {
     return renderNotFoundMarkup(flight, variant)
   }
 
-  const lastUpdated = flight.lastUpdated
+  const freshness = flight.stale ? 'Last known data' : 'Updated'
+  const lastUpdated = flight.lastUpdated === '--' ? (flight.stale ? freshness : '') : freshness + ' ' + flight.lastUpdated
   const flightCards = renderFlightCard(flight, variant, baseUrl, assetVersion)
 
   // TRMNL X helper
@@ -170,6 +174,7 @@ export function renderMarkup(
   .flight-arc-wrap { display: flex; align-items: center; gap: ${s(10)}; width: 100%; }
   .arc-end { display: flex; flex-direction: column; align-items: center; min-width: ${s(96)}; }
   .arc-code { font-size: ${s(34)}; font-weight: 800; line-height: 1; }
+  .arc-time, .route-time { white-space: nowrap; }
   .arc-time { font-size: ${s(22)}; font-weight: 700; margin-top: ${s(4)}; }
   .arc-end--arr .arc-time { font-weight: 800; }
   .arc-delta { font-size: ${s(15)}; font-weight: 700; margin-top: ${s(2)}; white-space: nowrap; }
@@ -209,6 +214,12 @@ export function renderMarkup(
   .airline-name { font-size: ${variant === 'quadrant' ? s(15) : variant === 'full' ? s(24) : s(20)}; font-weight: 600; letter-spacing: 0.2px; }
   .flight-number { font-size: ${variant === 'quadrant' ? s(26) : variant === 'full' ? s(48) : s(34)}; font-weight: 800; line-height: 1.05; white-space: nowrap; }
   .flight-aircraft { font-size: ${variant === 'quadrant' ? s(13) : variant === 'full' ? s(17) : s(15)}; font-weight: 500; }
+  .flight-adherence { margin-left: 0.65em; font-size: 0.8em; }
+  .view--quadrant .airport-zone { font-size: ${s(11)}; }
+  .view--quadrant .flight-meta { max-width: 55%; }
+  .view--quadrant .flight-top--no-logo .flight-meta { max-width: 100%; }
+  .view--half_horizontal .stat-telemetry { font-size: 0.85em; }
+  .airport-zone { font-size: ${s(13)}; font-weight: 600; white-space: nowrap; }
   .flight-status { font-size: ${variant === 'quadrant' ? s(16) : variant === 'full' ? s(26) : s(20)}; font-weight: 700; }
   .flight-route { display: flex; align-items: center; gap: ${s(12)}; width: 100%; font-size: ${variant === 'quadrant' ? s(18) : s(24)}; font-weight: 700; margin: ${variant === 'quadrant' ? `${s(8)} 0 ${s(5)}` : `${s(14)} 0 ${s(8)}`}; }
   .view--half_vertical { display: flex; flex-direction: column; flex: 1; align-items: stretch; width: 100%; }
@@ -259,9 +270,19 @@ export function renderMarkup(
 
 <div class="title_bar">
   <span class="title">Flight Tracker</span>
-  <span class="instance">Updated ${escapeHtml(lastUpdated)}</span>
+  <span class="instance">${escapeHtml(lastUpdated)}</span>
 </div>
 `.trim()
+}
+
+function airportTime(f: FlightDisplayData, arrival: boolean, prefix: 'arc' | 'route') {
+  const zone = arrival ? f.arrZone : f.depZone
+  const offset = arrival && f.dayOffset ? `<sup>${f.dayOffset > 0 ? '+' : ''}${f.dayOffset}</sup>` : ''
+  const clock = escapeHtml(arrival ? f.eta : f.depTime)
+  return (
+    `<span class="${prefix}-time">${clock}${offset}</span>` +
+    (zone ? `<span class="airport-zone">${escapeHtml(zone)}</span>` : '')
+  )
 }
 
 function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: string): string {
@@ -284,20 +305,20 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
       <div class="flight-meta">
         ${airlineName ? `<span class="airline-name">${escapeHtml(airlineName)}</span>` : ''}
         <span class="flight-number">${escapeHtml(flightCode)}</span>
-        <span class="flight-status">${escapeHtml(f.status)}${f.delayString ? ` <span class="flight-adherence">· ${escapeHtml(f.delayString)}</span>` : ''}</span>
+        <span class="flight-status">${escapeHtml(f.status)}${f.delayString ? ` <span class="flight-adherence">${escapeHtml(f.delayString)}</span>` : ''}</span>
         <span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>
       </div>
     </div>
     <div class="flight-arc-wrap">
       <div class="arc-end">
         <span class="arc-code">${escapeHtml(f.depAirport || '---')}</span>
-        <span class="arc-time">${escapeHtml(f.depTime)}</span>
+        ${airportTime(f, false, 'arc')}
         ${deviationHtml(deviation(f.depDelayMin, f.schedDep), 'stacked', 'arc')}
       </div>
-      ${buildArcSvg(f.progressPct, showProgressPct(f), isInFlight(f))}
+      ${f.suspended ? '<span class="route-line route-line-remaining"></span>' : buildArcSvg(f.progressPct, showProgressPct(f), isInFlight(f))}
       <div class="arc-end arc-end--arr">
         <span class="arc-code">${escapeHtml(f.arrAirport || '---')}</span>
-        <span class="arc-time">${escapeHtml(f.eta)}</span>
+        ${airportTime(f, true, 'arc')}
         ${deviationHtml(deviation(f.delayMin, f.schedEta), 'stacked', 'arc')}
       </div>
     </div>
@@ -325,11 +346,11 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
   const arrDev = deviationHtml(deviation(f.delayMin, f.schedEta), 'terse', 'route')
   const routeHtml = `
     <div class="flight-route">
-      <span class="route-end"><span class="route-code">${escapeHtml(f.depAirport || '---')}</span><span class="route-time">${escapeHtml(f.depTime)}</span>${depDev}</span>
+      <span class="route-end"><span class="route-code">${escapeHtml(f.depAirport || '---')}</span>${airportTime(f, false, 'route')}${depDev}</span>
       <span class="${leftLineClass}" style="flex: ${leftFlex};"></span>
-      <span class="route-plane">${planeSvg()}</span>
+      ${f.suspended ? '' : `<span class="route-plane">${planeSvg()}</span>`}
       <span class="${remainingClass}" style="flex: ${rightFlex};"></span>
-      <span class="route-end route-end--arr"><span class="route-code">${escapeHtml(f.arrAirport || '---')}</span><span class="route-time">${escapeHtml(f.eta)}</span>${arrDev}</span>
+      <span class="route-end route-end--arr"><span class="route-code">${escapeHtml(f.arrAirport || '---')}</span>${airportTime(f, true, 'route')}${arrDev}</span>
     </div>`
 
   // Same info row as the full variant: countdown / landed time first, telemetry (alt + speed only —
@@ -366,7 +387,7 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
 }
 
 // Not found: there's no route or times to show, so just the identifier and the reason, centered.
-// Data unavailable (fetch failed, nothing cached) deliberately keeps the full card instead: it's transient.
+
 function renderNotFoundMarkup(f: FlightDisplayData, variant: MarkupVariant): string {
   const { airlineName, flightCode } = formatFlightCode(f)
   const q = variant === 'quadrant'

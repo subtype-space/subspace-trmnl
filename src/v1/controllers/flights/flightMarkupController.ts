@@ -2,22 +2,21 @@ import { RequestHandler } from 'express'
 import { config } from '../../../config.js'
 import type { FlightDisplayData } from '../../../types/aerodatabox/types.js'
 import { logger } from '../../../utils/logger.js'
-import { getFlightSettingsByUuid } from '../../../utils/dbConnector.js'
+import { getFlightSettingsByUuid, recordFlightUsage } from '../../../utils/dbConnector.js'
 import { parseTrmnlMeta } from '../../../utils/trmnlMeta.js'
 import { AeroClient } from '../../../integrations/aerodatabox/aeroClient.js'
 import { buildFlightDisplayData } from '../../../integrations/aerodatabox/statusMapper.js'
 import { renderMarkup } from '../../../integrations/aerodatabox/renderer.js'
-import { MAX_TRACKED } from './flightManageController.js'
+import { MAX_TRACKED, Rotation, targetsFor } from '../../../integrations/aerodatabox/rotation.js'
 
-const aeroClient = config.aerodatabox.apiKey ? new AeroClient(config.aerodatabox.apiKey, config.aerodatabox.provider, config.aerodatabox.ttl) : null
-const rotationIndex = new Map<string, number>()
-
-function nextRotationIndex(userUuid: string, count: number): number {
-  const prev = rotationIndex.get(userUuid) ?? -1
-  const next = (prev + 1) % count
-  rotationIndex.set(userUuid, next)
-  return next
-}
+const aeroClient = config.aerodatabox.apiKey
+  ? new AeroClient(config.aerodatabox.apiKey, config.aerodatabox.provider, config.aerodatabox.ttl, recordFlightUsage)
+  : null
+const rotation = new Rotation()
+setInterval(() => {
+  rotation.prune()
+  aeroClient?.prune()
+}, 3600000).unref()
 
 // used for rendering the fallback state, or nothing configured, or unknown flight
 function emptyFlightDisplay(flightNumber: string, airlineCode: string, status: string): FlightDisplayData {
@@ -83,41 +82,35 @@ export const flightMarkupController: RequestHandler = async (req, res) => {
     settings = null
     settingsUnavailable = true
   }
-  const toList = (raw?: string | null) =>
-    (raw ?? '')
-      .split(',')
-      .map((s) => s.trim().toUpperCase())
-      .filter(Boolean)
-  const targets = [
-    ...toList(settings?.flight_numbers).map((id) => ({ searchBy: 'number' as const, id })),
-    ...toList(settings?.tail_numbers).map((id) => ({ searchBy: 'reg' as const, id })),
-  ].slice(0, MAX_TRACKED)
-
+  const prefs = settings?.preferences ?? {}
+  const targets = targetsFor(settings?.flight_numbers ?? '', settings?.tail_numbers ?? '', prefs.order).slice(0, MAX_TRACKED)
   const baseUrl = new URL(config.api.publicBaseUrl).origin
-
-  if (targets.length === 0) {
-    const emptyMessage = settingsUnavailable ? 'Temporarily unavailable - try again shortly' : 'Configure flights in settings'
-    logger.info(settingsUnavailable ? '[AERO] Flight settings unavailable' : '[AERO] No flights configured')
+  function send(data: FlightDisplayData | null, message?: string) {
+    const render = (variant: Parameters<typeof renderMarkup>[1]) =>
+      renderMarkup(data, variant, utcOffset, baseUrl, config.api.assetVersion, message)
     res.json({
-      markup: renderMarkup(null, 'full', utcOffset, baseUrl, config.api.assetVersion, emptyMessage),
-      markup_half_horizontal: renderMarkup(null, 'half_horizontal', utcOffset, baseUrl, config.api.assetVersion, emptyMessage),
-      markup_half_vertical: renderMarkup(null, 'half_vertical', utcOffset, baseUrl, config.api.assetVersion, emptyMessage),
-      markup_quadrant: renderMarkup(null, 'quadrant', utcOffset, baseUrl, config.api.assetVersion, emptyMessage),
+      markup: render('full'),
+      markup_half_horizontal: render('half_horizontal'),
+      markup_half_vertical: render('half_vertical'),
+      markup_quadrant: render('quadrant'),
       shared: '',
     })
+  }
+
+  if (!targets.length) {
+    send(null, settingsUnavailable ? 'Temporarily unavailable - try again shortly' : 'Configure flights in settings')
     return
   }
 
-  // Only fetch data for the flight we're about to display (1 API call per request)
-  const { searchBy, id: flightNumber } = targets[nextRotationIndex(userUuid, targets.length)]
+  const { searchBy, id: flightNumber } = rotation.pick(userUuid, targets, prefs, (key) => aeroClient.isPriority(key))
   const airlineCode = searchBy === 'number' ? flightNumber.replace(/\d+$/, '') : ''
   const notFound = searchBy === 'number' ? 'Flight not found' : 'No flights found'
 
   let displayData: FlightDisplayData
   try {
-    const aeroFlight = await aeroClient.getFlightCached(searchBy, flightNumber)
+    const { data: aeroFlight, stale } = await aeroClient.getFlightCached(searchBy, flightNumber)
     displayData = aeroFlight
-      ? buildFlightDisplayData(aeroFlight)
+      ? buildFlightDisplayData(aeroFlight, prefs, stale)
       : { ...emptyFlightDisplay(flightNumber, airlineCode, notFound), notFound: true }
   } catch (e) {
     logger.warn(`[AERO] Failed to fetch data for ${flightNumber}`, String(e))
@@ -125,13 +118,6 @@ export const flightMarkupController: RequestHandler = async (req, res) => {
   }
   displayData.byTail = searchBy === 'reg'
 
-  res.json({
-    markup: renderMarkup(displayData, 'full', utcOffset, baseUrl, config.api.assetVersion),
-    markup_half_horizontal: renderMarkup(displayData, 'half_horizontal', utcOffset, baseUrl, config.api.assetVersion),
-    markup_half_vertical: renderMarkup(displayData, 'half_vertical', utcOffset, baseUrl, config.api.assetVersion),
-    markup_quadrant: renderMarkup(displayData, 'quadrant', utcOffset, baseUrl, config.api.assetVersion),
-    shared: '',
-  })
-
+  send(displayData)
   logger.info(`[AERO] Served markup for ${flightNumber} to user ${userUuid}`)
 }

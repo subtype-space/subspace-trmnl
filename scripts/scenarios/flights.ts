@@ -24,7 +24,7 @@ const baseFlight: FlightDisplayData = {
   minsToDeparture: null, // departed (in-flight base); pre-flight scenario overrides
   minsRemaining: 138,
   progressPct: 62,
-  lastUpdated: 'recently',
+  lastUpdated: '28m ago',
 }
 
 // Each scenario exercises a different schedule/data state: the on-time verdict (15-min rule),
@@ -90,6 +90,7 @@ export const scenarios: Scenario[] = [
     flight: {
       ...baseFlight,
       status: 'Arrived',
+      airportInfo: ['Baggage 6', 'Terminal 2'],
       altitudeFt: '--',
       speedMph: '--',
       heading: '--',
@@ -108,6 +109,7 @@ export const scenarios: Scenario[] = [
     flight: {
       ...baseFlight,
       status: 'Boarding',
+      airportInfo: ['Terminal B', 'Gate 42'],
       altitudeFt: '--',
       speedMph: '--',
       heading: '--',
@@ -123,6 +125,9 @@ export const scenarios: Scenario[] = [
     flight: {
       ...baseFlight,
       flightIata: 'UA1075',
+      depZone: 'PST',
+      arrZone: 'EST',
+      dayOffset: 1,
       depAirport: 'SFO',
       arrAirport: 'BOS',
       status: 'Delayed',

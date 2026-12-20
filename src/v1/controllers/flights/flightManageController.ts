@@ -1,3 +1,5 @@
+import { MAX_TRACKED, parseList, targetsFor } from '../../../integrations/aerodatabox/rotation.js'
+import type { FlightPreferences } from '../../../types/aerodatabox/types.js'
 import { RequestHandler } from 'express'
 import escapeHtml from 'escape-html'
 import { logger } from '../../../utils/logger.js'
@@ -5,15 +7,7 @@ import { getFlightSettingsByUuid, upsertFlightSettings } from '../../../utils/db
 import { wrapSettingsPage } from '../../../utils/settingsLayout.js'
 
 const FLIGHT_PATTERN = /^[A-Z0-9]{2,3}\d{1,4}$/
-export const MAX_TRACKED = 20
 const TAIL_PATTERN = /^[A-Z0-9]{1,2}-?[A-Z0-9]{1,5}$/
-
-function parseList(raw: unknown): string[] {
-  return (typeof raw === 'string' ? raw : '')
-    .split(',')
-    .map((s) => s.replace(/\s+/g, '').toUpperCase())
-    .filter(Boolean)
-}
 
 function renderSettingsPage(opts: {
   uuid: string
@@ -22,33 +16,44 @@ function renderSettingsPage(opts: {
   tailNumbers: string
   pluginSettingId?: number | null
   error?: string
+  preferences?: FlightPreferences
   saved?: boolean
 }): string {
   const safeUuid = escapeHtml(opts.uuid)
   const safeJwt = escapeHtml(opts.jwt)
 
-  const errorHtml = opts.error
-    ? `<p class="error">${escapeHtml(opts.error)}</p>`
-    : ''
+  const errorHtml = opts.error ? `<p class="error">${escapeHtml(opts.error)}</p>` : ''
 
-  const successHtml = opts.saved
-    ? `<p class="success">Settings saved.</p>`
-    : ''
+  const successHtml = opts.saved ? `<p class="success">Settings saved.</p>` : ''
 
   const backLink = opts.pluginSettingId
     ? `<a class="back-link" href="https://trmnl.com/plugin_settings/${opts.pluginSettingId}/edit?force_refresh=true">← Back to TRMNL</a>`
     : ''
 
+  const prefs = opts.preferences ?? {}
+  const order = targetsFor(opts.flightNumbers, opts.tailNumbers, prefs.order).map((t) => t.key)
   const body = `
+    <style>
+      label.field-label { display:block; }
+      select, .track button { color:var(--text); background:var(--input-bg); border:1px solid var(--border); border-radius:6px; padding:9px; font:inherit; }
+      select { display:block; width:100%; margin:5px 0 12px; }
+      .track { display:flex; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid var(--border); }
+      .track strong { flex:1; overflow-wrap:anywhere; }
+      .track button { min-width:36px; cursor:pointer; }
+      .track button:disabled { opacity:.4; }
+      .choices { display:flex; gap:12px; }
+      .choices label { flex:1; }
+    </style>
+    <script defer src="/public/flight-settings.js?v=1"></script>
     <form method="POST" action="/v1/trmnl/flights/manage">
       <input type="hidden" name="uuid" value="${safeUuid}"/>
       <input type="hidden" name="jwt" value="${safeJwt}"/>
 
       <div class="card">
-        <div class="field-label">Flight numbers</div>
+        <label class="field-label" for="numbers">Flight numbers</label>
         <input
           type="text"
-          name="flightNumbers"
+          id="numbers" name="flightNumbers"
           value="${escapeHtml(opts.flightNumbers)}"
           placeholder="UA804, DL123"
           autocomplete="off"
@@ -60,10 +65,10 @@ function renderSettingsPage(opts: {
           Enter flight numbers separated by commas — e.g. <strong>UA804, DL123</strong>.
           IATA (UA804) and ICAO (UAL804) formats are both accepted.
         </p>
-        <div class="field-label section-gap">Tail numbers</div>
+        <label class="field-label section-gap" for="tails">Tail numbers</label>
         <input
           type="text"
-          name="tailNumbers"
+          id="tails" name="tailNumbers"
           value="${escapeHtml(opts.tailNumbers)}"
           placeholder="N12345, C-FABC"
           autocomplete="off"
@@ -77,14 +82,34 @@ function renderSettingsPage(opts: {
           Track an aircraft by registration — shows its current or next flight. Up to ${MAX_TRACKED} flights and tail numbers combined.
           Coverage is best for airline aircraft; private and charter flights may not be found.
         </p>
-        <p class="hint section-gap">
-          Multiple flights rotate on each screen refresh throughout the day. The more you add, the less often each one appears.
-        </p>
+      </div>
+      <div class="card">
+        <div class="field-label">Rotation <span id="count" aria-live="polite" data-limit="${MAX_TRACKED}"></span></div>
+        <input type="hidden" name="order" value="${escapeHtml(order.join(','))}"/>
+        <label>Show on refresh
+          <select name="rotation">
+            <option value="all">Rotate all</option>
+            <option value="active" ${prefs.rotation === 'active' ? 'selected' : ''}>Prioritize active flights</option>
+            <option value="pin" ${prefs.rotation === 'pin' ? 'selected' : ''}>Pin one flight</option>
+          </select>
+        </label>
+        <label id="pin">Pinned flight
+          <select name="pinned">${order.map((key) => `<option value="${escapeHtml(key)}" ${prefs.pinned === key ? 'selected' : ''}>${escapeHtml(key.split(':')[1])}</option>`).join('')}</select>
+        </label>
+        <div id="tracks"></div>
+        <p class="hint" id="duration"></p>
+      </div>
+      <div class="card">
+        <div class="field-label">Display</div>
+        <div class="choices">
+          <label>Units<select name="units"><option value="imperial">Feet and mph</option><option value="metric" ${prefs.metric ? 'selected' : ''}>Meters and km/h</option></select></label>
+          <label>Airport time<select name="clock"><option value="24">24-hour</option><option value="12" ${prefs.twelveHour ? 'selected' : ''}>12-hour</option></select></label>
+        </div>
         <p class="hint section-gap">
           Live telemetry (speed, altitude, heading) may be unavailable for flights in areas with sparse ADS-B receiver coverage, such as over the Atlantic.
         </p>
         <p class="hint section-gap">
-          Flights that use a code-share flight number may have difficulties resolving the corrrect aircraft. If you notice this issue, try using the flight number of the airline that is actually operating the flight.
+          If a codeshare shows the wrong aircraft, try the operating airline’s flight number.
         </p>
       </div>
 
@@ -121,6 +146,7 @@ export const flightManageGetController: RequestHandler = async (req, res) => {
       flightNumbers: settings?.flight_numbers ?? '',
       tailNumbers: settings?.tail_numbers ?? '',
       pluginSettingId: settings?.plugin_setting_id,
+      preferences: settings?.preferences,
       saved: req.query.saved === '1',
     })
   )
@@ -143,6 +169,16 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
 
   const settings = await getFlightSettingsByUuid(uuid)
 
+  const order = typeof req.body.order === 'string' ? req.body.order.split(',') : []
+  const keys = targetsFor(rawFlights, rawTails, order).map((t) => t.key)
+  const preferences: FlightPreferences = {
+    metric: req.body.units === 'metric',
+    twelveHour: req.body.clock === '12',
+    rotation: req.body.rotation === 'active' ? 'active' : req.body.rotation === 'pin' && keys.length ? 'pin' : 'all',
+    pinned: keys.includes(req.body.pinned) ? req.body.pinned : keys[0],
+    order: keys,
+  }
+
   const invalidFlights = flights.filter((f) => !FLIGHT_PATTERN.test(f))
   const invalidTails = tails.filter((t) => !TAIL_PATTERN.test(t))
   const error = invalidFlights.length
@@ -153,16 +189,20 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
         ? `Maximum ${MAX_TRACKED} flights and tail numbers combined`
         : null
   if (error) {
-    res.status(400).type('text/html').send(
-      renderSettingsPage({
-        uuid,
-        jwt,
-        flightNumbers: rawFlights,
-        tailNumbers: rawTails,
-        pluginSettingId: settings?.plugin_setting_id,
-        error,
-      })
-    )
+    res
+      .status(400)
+      .type('text/html')
+      .send(
+        renderSettingsPage({
+          uuid,
+          jwt,
+          flightNumbers: rawFlights,
+          tailNumbers: rawTails,
+          pluginSettingId: settings?.plugin_setting_id,
+          preferences,
+          error,
+        })
+      )
     return
   }
 
@@ -170,7 +210,7 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
   const tailNumbers = tails.join(',')
   logger.debug(`[AERO] ${uuid} updated flights to ${flightNumbers}, tails to ${tailNumbers}`)
 
-  await upsertFlightSettings({ user_uuid: uuid, flight_numbers: flightNumbers, tail_numbers: tailNumbers })
+  await upsertFlightSettings({ user_uuid: uuid, flight_numbers: flightNumbers, tail_numbers: tailNumbers, preferences })
 
   // Land back on our own page (with the "Settings saved" banner) instead of bouncing
   // straight to trmnl.com — a save with no visible confirmation reads as broken.
