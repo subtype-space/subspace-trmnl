@@ -92,3 +92,22 @@ it('returns the recipe volume, renders its name and rejects unknown coffee', () 
   coffeeController({ query: { name: 'xyzzy' } } as unknown as Request, res)
   expect(res.status).toHaveBeenCalledWith(404)
 })
+
+it('updates the plugin setting ID on reinstall without clearing the flight list or preferences', async () => {
+  const { flightInstallSuccessController } = await import('../src/v1/controllers/flights/flightInstallSuccessController.js')
+  const settings = {
+    user_uuid: 'reinstall',
+    flight_numbers: 'AA123,UA804',
+    tail_numbers: 'N12345',
+    preferences: { rotation: 'pin' as const, pinned: 'number:UA804', metric: true },
+  }
+  await db.storeTrmnlToken('reinstall-token')
+  await db.upsertFlightSettings({ ...settings, plugin_setting_id: 1 })
+  const req = {
+    trmnl: { tokenHash: 'reinstall-token' },
+    body: { user: { uuid: settings.user_uuid, plugin_setting_id: 2 } },
+  } as unknown as Request
+  await flightInstallSuccessController(req, response(), vi.fn())
+  await flightInstallSuccessController(req, response(), vi.fn())
+  expect(await db.getFlightSettingsByUuid(settings.user_uuid)).toMatchObject({ ...settings, plugin_setting_id: 2 })
+})

@@ -248,7 +248,8 @@ export function renderMarkup(
   .route-line-remaining { height: 0; background: none; border-top: ${s(3)} dotted black; }
   .route-line--airborne { height: ${s(4)}; background: #888; border-top: none; }
   .route-plane { font-size: ${variant === 'quadrant' ? s(28) : variant === 'full' ? s(48) : s(36)}; line-height: 1; }
-  .route-plane .plane-icon { display: block; }
+  .route-plane .plane-icon { display: block; margin: 0 auto; }
+  .route-estimate { display: block; font-size: ${s(12)}; font-weight: 600; text-align: center; white-space: nowrap; }
   .route-end { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.1; }
   .route-time { font-size: 0.7em; font-weight: 700; margin-top: ${s(2)}; }
   .route-end--arr .route-time { font-weight: 800; }
@@ -319,7 +320,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
         ${airportTime(f, false, 'arc')}
         ${deviationHtml(deviation(f.depDelayMin, f.schedDep), 'stacked', 'arc')}
       </div>
-      ${f.suspended ? '<span class="route-line route-line-remaining"></span>' : buildArcSvg(f.progressPct, showProgressPct(f), isInFlight(f))}
+      ${f.suspended ? '<span class="route-line route-line-remaining"></span>' : buildArcSvg(f.progressPct, showProgressPct(f), isInFlight(f), f.estimatedProgress)}
       <div class="arc-end arc-end--arr">
         <span class="arc-code">${escapeHtml(f.arrAirport || '---')}</span>
         ${airportTime(f, true, 'arc')}
@@ -348,11 +349,12 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
 
   const depDev = deviationHtml(deviation(f.depDelayMin, f.schedDep), 'terse', 'route')
   const arrDev = deviationHtml(deviation(f.delayMin, f.schedEta), 'terse', 'route')
+  const estimate = f.estimatedProgress && showProgressPct(f) ? `<span class="route-estimate">Est. ${f.progressPct}%</span>` : ''
   const routeHtml = `
     <div class="flight-route">
       <span class="route-end"><span class="route-code">${escapeHtml(f.depAirport || '---')}</span>${airportTime(f, false, 'route')}${depDev}</span>
       <span class="${leftLineClass}" style="flex: ${leftFlex};"></span>
-      ${f.suspended ? '' : `<span class="route-plane">${planeSvg()}</span>`}
+      ${f.suspended ? '' : `<span class="route-plane">${planeSvg()}${estimate}</span>`}
       <span class="${remainingClass}" style="flex: ${rightFlex};"></span>
       <span class="route-end route-end--arr"><span class="route-code">${escapeHtml(f.arrAirport || '---')}</span>${airportTime(f, true, 'route')}${arrDev}</span>
     </div>`

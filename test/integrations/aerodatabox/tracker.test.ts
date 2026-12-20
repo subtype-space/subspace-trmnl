@@ -196,3 +196,54 @@ it('distinguishes an elapsed ETA from a confirmed landing', () => {
   expect(html).toContain('LAST ETA')
   expect(html).not.toMatch(/>ARRIVED<|Baggage 6/)
 })
+
+it('labels schedule-only progress across all layouts without implying a confirmed takeoff', () => {
+  vi.setSystemTime(new Date('2026-05-01T22:55Z'))
+  const data = buildFlightDisplayData({ ...flight, location: undefined })
+  expect(data).toMatchObject({ status: 'Status Unconfirmed', estimatedProgress: true, progressPct: 50 })
+  for (const variant of ['full', 'half_horizontal', 'half_vertical', 'quadrant'] as const) {
+    const html = renderMarkup(data, variant, 0, 'https://example.org')
+    expect(html).not.toMatch(/Scheduled|> flown</)
+    expect(html).toContain(variant === 'full' ? ' estimated</tspan>' : 'Est. 50%')
+  }
+  const confirmed = buildFlightDisplayData({ ...flight, location: undefined, status: 'EnRoute' })
+  expect(confirmed).toMatchObject({ status: 'In Flight', estimatedProgress: true, progressPct: 50 })
+})
+
+it('keeps recent airborne positions ahead of a stale ETA and an upcoming leg', async () => {
+  vi.setSystemTime(new Date('2026-05-02T06:00Z'))
+  const current = {
+    ...flight,
+    status: 'EnRoute' as const,
+    location: { lat: 0, lon: 8, altitude: { feet: 35000 }, reportedAtUtc: '2026-05-02 05:58Z' },
+    departure: { ...flight.departure, airport: { name: 'Origin', location: { lat: 0, lon: 0 } } },
+    arrival: { ...flight.arrival, airport: { name: 'Destination', location: { lat: 0, lon: 10 } } },
+  }
+  const next = {
+    ...flight,
+    departure: { airport: { name: 'Next' }, scheduledTime: { utc: '2026-05-02 07:00Z' } },
+    arrival: { airport: { name: 'Destination' } },
+  }
+  fetchMock.mockResolvedValueOnce(Response.json([next, current]))
+  const chosen = await client().getFlight('reg', 'N12345')
+  expect(chosen?.status).toBe('EnRoute')
+  const data = buildFlightDisplayData(current)
+  expect(data).toMatchObject({ status: 'Cruising', estimatedProgress: false, progressPct: 80, airportInfo: [] })
+  expect(renderMarkup(data, 'full', 0, 'https://example.org')).toContain('> flown</tspan>')
+  expect(buildFlightDisplayData({ ...current, status: 'Arrived' }).status).toBe('Arrived')
+  expect(buildFlightDisplayData({ ...current, status: 'Canceled' }).status).toBe('Canceled')
+})
+
+it.each([undefined, 'invalid', '2026-05-02 05:49Z', '2026-05-02 06:05Z'])(
+  'ignores untrustworthy position time %s after ETA',
+  (reportedAtUtc) => {
+    vi.setSystemTime(new Date('2026-05-02T06:00Z'))
+    const data = buildFlightDisplayData({
+      ...flight,
+      status: 'EnRoute',
+      lastUpdatedUtc: new Date().toISOString(),
+      location: { lat: 1, lon: 1, altitude: { feet: 35000 }, reportedAtUtc },
+    })
+    expect(data.status).toBe('Likely Arrived')
+  }
+)

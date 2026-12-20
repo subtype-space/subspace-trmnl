@@ -26,7 +26,6 @@ export const flightInstallSuccessController: RequestHandler = async (req, res) =
     await upsertFlightSettings({
       user_uuid: userUuid,
       plugin_setting_id: pluginSettingId,
-      flight_numbers: '',
     })
   }
 
