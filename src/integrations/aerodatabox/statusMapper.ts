@@ -189,27 +189,49 @@ const ACTIVE_STATUSES: AeroFlightStatus[] = ['EnRoute', 'Departed', 'Approaching
 const PREFLIGHT_STATUSES: AeroFlightStatus[] = ['Expected', 'CheckIn', 'Boarding', 'GateClosed', 'Delayed']
 const LIKELY_ARRIVED_BUFFER_MS = 30 * 60 * 1000 // 30 minutes
 
-// Builds the gigantic object that the renderer uses to display the flight tile
+// Require a timestamp on the position itself. A fresh schedule update doesn't
+// tell us how old the aircraft coordinates are.
+export function hasRecentAirbornePosition(flight: AeroFlightContract, now = Date.now()): boolean {
+  const loc = flight.location
+  if (!loc?.reportedAtUtc) return false
+  const age = now - parseUtcMs(loc.reportedAtUtc)
+  if (!Number.isFinite(age) || age < 0 || age > 10 * 60_000) return false
+  const feet = resolveAltFt(loc) ?? 0
+  const speed = loc.groundSpeed
+  const knots = speed?.kt ?? (speed?.miPerHour != null ? speed.miPerHour / 1.15078 : (speed?.kmPerHour ?? 0) / 1.852)
+  return feet >= 10000 || (feet >= 500 && knots >= 120)
+}
+
 export function buildFlightDisplayData(
   flight: AeroFlightContract,
   prefs: FlightPreferences = {},
   stale = false
 ): FlightDisplayData {
-  const isActive = ACTIVE_STATUSES.includes(flight.status)
-  const isPreflight = PREFLIGHT_STATUSES.includes(flight.status)
+  const departureMs = getDepartureUtcMs(flight)
+  const expectedPastDeparture = flight.status === 'Expected' && departureMs != null && departureMs <= Date.now()
+  const airborne = hasRecentAirbornePosition(flight)
+  const departureConfirmed = expectedPastDeparture && (airborne || !!flight.departure.runwayTime)
+  const isActive = ACTIVE_STATUSES.includes(flight.status) || departureConfirmed
+  const isPreflight = PREFLIGHT_STATUSES.includes(flight.status) && !isActive
 
   // Check if flight is likely arrived — active status but ETA passed by 30+ minutes
   const arrivalMs = getArrivalUtcMs(flight)
-  const likelyArrived = !stale && isActive && arrivalMs != null && Date.now() - arrivalMs > LIKELY_ARRIVED_BUFFER_MS
+  const pastEta = arrivalMs != null && Date.now() - arrivalMs > LIKELY_ARRIVED_BUFFER_MS
+  const likelyArrived = !stale && isActive && pastEta && !airborne
 
   const suspended = ['Canceled', 'CanceledUncertain', 'Diverted'].includes(flight.status)
   const landed = likelyArrived || flight.status === 'Arrived'
-  const loc = isActive && !landed ? flight.location : undefined
+  const unconfirmed = expectedPastDeparture && !departureConfirmed
+  const loc = isActive && !landed && (!departureConfirmed || airborne) ? flight.location : undefined
   let status: string
   if (likelyArrived) {
     status = 'Likely Arrived'
+  } else if (unconfirmed) {
+    status = 'Status Unconfirmed'
   } else if (loc) {
     status = refineInFlightStatus(flight)
+  } else if (departureConfirmed) {
+    status = 'In Flight'
   } else {
     status = mapAeroStatus(flight.status)
   }
@@ -254,16 +276,12 @@ export function buildFlightDisplayData(
   const delayMin = calcDelayMin(flight.arrival)
 
   // Countdowns (from now) — power the no-telemetry fallback tile (departs-in before wheels-up, arrives-in after)
-  const departureMs = getDepartureUtcMs(flight)
   const minsToDeparture = departureMs != null ? Math.ceil((departureMs - Date.now()) / 60_000) : null
   // Expected can linger for an entire flight without telemetry. Explicit ground phases
   // still mean we are waiting for departure, even when the schedule has slipped.
-  const awaitingDeparture =
-    isPreflight &&
-    !flight.departure.runwayTime &&
-    (flight.status !== 'Expected' || minsToDeparture == null || minsToDeparture > 0)
+  const awaitingDeparture = isPreflight && !flight.departure.runwayTime && !unconfirmed
   const delayString =
-    status === 'Delayed' || suspended || (likelyArrived && !flight.arrival.runwayTime)
+    unconfirmed || status === 'Delayed' || suspended || (likelyArrived && !flight.arrival.runwayTime)
       ? null
       : formatDelayString(awaitingDeparture ? depDelayMin : delayMin)
   const minsRemaining = arrivalMs != null ? Math.round((arrivalMs - Date.now()) / 60_000) : null
@@ -288,7 +306,8 @@ export function buildFlightDisplayData(
   }
 
   // Progress — location data takes priority, then time-based, then infer from status
-  let progressPct: number | null
+  let estimatedProgress = false
+  let progressPct: number | null = null
   if (suspended) {
     progressPct = null
   } else if (landed) {
@@ -302,17 +321,22 @@ export function buildFlightDisplayData(
       flight.arrival.airport.location?.lat,
       flight.arrival.airport.location?.lon
     )
-    if (progressPct == null) {
-      progressPct = calcTimeBasedProgress(flight) ?? inferProgressFromStatus(flight.status)
-    }
   } else if (awaitingDeparture) {
     progressPct = 0
-  } else {
-    progressPct = calcTimeBasedProgress(flight) ?? inferProgressFromStatus(flight.status)
+  }
+  if (progressPct == null && !suspended && !pastEta) {
+    const estimate = calcTimeBasedProgress(flight) ?? inferProgressFromStatus(flight.status)
+    // A schedule alone cannot establish a landing.
+    if (estimate != null && estimate < 100) {
+      progressPct = estimate
+      estimatedProgress = true
+    }
   }
 
   const approaching =
-    flight.status === 'Approaching' || status === 'Descending' || (isActive && minsRemaining != null && minsRemaining <= 30)
+    flight.status === 'Approaching' ||
+    status === 'Descending' ||
+    (isActive && minsRemaining != null && minsRemaining >= 0 && minsRemaining <= 30)
   const airportInfo: string[] = []
   if (!suspended) {
     const point = landed || approaching ? flight.arrival : awaitingDeparture ? flight.departure : undefined
@@ -349,6 +373,7 @@ export function buildFlightDisplayData(
     delayMin: suspended ? null : delayMin,
     minsToDeparture: suspended || isActive || landed ? null : minsToDeparture,
     minsRemaining: suspended ? null : minsRemaining,
+    estimatedProgress,
     progressPct,
     lastUpdated,
   }

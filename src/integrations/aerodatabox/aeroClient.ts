@@ -1,6 +1,6 @@
 import type { AeroFlightContract } from '../../types/aerodatabox/types.js'
 import { logger } from '../../utils/logger.js'
-import { getDepartureUtcMs, getArrivalUtcMs } from './statusMapper.js'
+import { getDepartureUtcMs, getArrivalUtcMs, hasRecentAirbornePosition } from './statusMapper.js'
 import type { Provider, CacheEntry, CacheTtls, SearchBy, UsageEvent } from '../../types/aerodatabox/types.js'
 
 const PROVIDERS: Record<
@@ -32,6 +32,7 @@ function rank(flight: AeroFlightContract, now = Date.now()) {
   const dep = getDepartureUtcMs(flight)
   const arr = getArrivalUtcMs(flight)
   const active = ['Departed', 'EnRoute', 'Approaching'].includes(flight.status)
+  if (active && hasRecentAirbornePosition(flight, now)) return 0
   const settled = ['Arrived', 'Diverted'].includes(flight.status)
   if (!settled && (arr == null || arr + HOUR / 2 >= now)) {
     if (active) return 0

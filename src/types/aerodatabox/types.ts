@@ -114,6 +114,7 @@ export type FlightDisplayData = {
   delayMin: number | null // arrival delay vs schedule in minutes (+late, -early); null if unknown
   minsToDeparture: number | null // minutes until departure (from "now"); null if unknown, <=0 if departed
   minsRemaining: number | null // minutes until arrival (from "now"); null if unknown, <=0 if past
+  estimatedProgress?: boolean
   progressPct: number | null // 0-100, null if unknown
   lastUpdated: string // relative staleness (e.g. "just now", "32m ago", "2h ago", "yesterday")
   depZone?: string
