@@ -228,11 +228,17 @@ describe('renderMarkup', () => {
   })
 
   it('shows the on-time verdict in the header status line, and hides it when unknown', () => {
+    const onTime = { ...sampleFlight, delayString: 'On time' }
+    expect(renderMarkup(onTime, 'full', 0, 'https://example.com')).toContain('Cruising <span class="flight-adherence">· On time')
+    for (const variant of ['half_horizontal', 'half_vertical', 'quadrant'] as const) {
+      expect(renderMarkup(onTime, variant, 0, 'https://example.com')).not.toContain('·')
+    }
     const delayed = renderMarkup({ ...sampleFlight, delayString: 'Delayed' }, 'full', 0, 'https://example.com')
     expect(delayed).toContain('class="flight-adherence"')
     expect(delayed).toContain('Delayed')
     const unknown = renderMarkup({ ...sampleFlight, delayString: null }, 'full', 0, 'https://example.com')
     expect(unknown).not.toContain('class="flight-adherence"')
+    expect(unknown).not.toContain('·')
   })
 
   it('does not surface delayString on half variants (the "was" anchors carry the delay there)', () => {

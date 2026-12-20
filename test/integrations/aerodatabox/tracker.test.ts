@@ -63,11 +63,30 @@ it('uses the predicted clock for delay and countdown, and displays local dates a
     minsToDeparture: 50,
     dayOffset: 1,
     depZone: 'EDT',
+    arrZone: 'JST',
     lastUpdated: '28m ago',
   })
   const html = renderMarkup(data, 'full', 0, 'https://example.org')
   for (const label of ['Terminal A', 'Gate B&lt;2', '<sup>+1</sup>', 'Updated 28m ago']) expect(html).toContain(label)
-  expect(html).not.toMatch(/[•·]/)
+  expect(html.match(/[•·]/g)).toEqual(['·'])
+  expect(html).toContain('class="flight-adherence">· Delayed')
+})
+
+it.each([
+  ['Asia/Tokyo', 'JST'],
+  ['Asia/Seoul', 'KST'],
+  ['Asia/Jayapura', 'WIT'],
+  ['Invalid/Zone', 'UTC+09'],
+  [undefined, 'UTC+09'],
+])('selects the UTC+9 label for %s by airport zone', (timeZone, label) => {
+  const airport = { name: 'Example', timeZone }
+  const point = { ...flight.arrival, airport }
+  const data = buildFlightDisplayData({ ...flight, departure: point, arrival: point })
+  expect(data.depZone).toBe(label)
+  expect(data.arrZone).toBe(label)
+  for (const variant of ['full', 'half_horizontal', 'half_vertical', 'quadrant'] as const) {
+    expect(renderMarkup(data, variant, 0, 'https://example.org')).toContain(`class="airport-zone">${label}</span>`)
+  }
 })
 it.each(['Canceled', 'CanceledUncertain', 'Diverted'] as const)('suppresses telemetry and countdowns for %s', (status) => {
   const data = buildFlightDisplayData({ ...flight, status })

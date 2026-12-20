@@ -218,7 +218,7 @@ export function renderMarkup(
   .airline-name { font-size: ${variant === 'quadrant' ? s(15) : variant === 'full' ? s(24) : s(20)}; font-weight: 600; letter-spacing: 0.2px; }
   .flight-number { font-size: ${variant === 'quadrant' ? s(26) : variant === 'full' ? s(48) : s(34)}; font-weight: 800; line-height: 1.05; white-space: nowrap; }
   .flight-aircraft { font-size: ${variant === 'quadrant' ? s(13) : variant === 'full' ? s(17) : s(15)}; font-weight: 500; }
-  .flight-adherence { margin-left: 0.65em; font-size: 0.8em; }
+  .flight-adherence { font-size: 0.8em; white-space: nowrap; }
   .view--quadrant .airport-zone { font-size: ${s(11)}; }
   .view--quadrant .flight-meta { max-width: 55%; }
   .view--quadrant .flight-top--no-logo .flight-meta { max-width: 100%; }
@@ -310,7 +310,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
       <div class="flight-meta">
         ${airlineName ? `<span class="airline-name">${escapeHtml(airlineName)}</span>` : ''}
         <span class="flight-number">${escapeHtml(flightCode)}</span>
-        <span class="flight-status">${escapeHtml(f.status)}${f.delayString ? ` <span class="flight-adherence">${escapeHtml(f.delayString)}</span>` : ''}</span>
+        <span class="flight-status">${escapeHtml(f.status)}${f.delayString ? ` <span class="flight-adherence">· ${escapeHtml(f.delayString)}</span>` : ''}</span>
         ${f.aircraftModel === '--' ? '' : `<span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>`}
       </div>
     </div>
