@@ -118,9 +118,19 @@ function formatLocalTime(time: AeroTimeInfo | undefined, twelveHour = false): st
   return twelveHour ? `${hour % 12 || 12}:${match[2]} ${hour < 12 ? 'AM' : 'PM'}` : `${match[1]}:${match[2]}`
 }
 
+// Intl often returns GMT+9 for all three. Only use the abbreviation when
+// the provider identifies the airport zone, never from the offset alone.
+const ZONE_LABELS = new Map([
+  ['Asia/Tokyo', 'JST'],
+  ['Asia/Seoul', 'KST'],
+  ['Asia/Jayapura', 'WIT'],
+])
+
 function zone(point: AeroDepartureArrival): string {
   const time = effectiveTime(point)
   const timeZone = point.airport.timeZone
+  const label = timeZone && ZONE_LABELS.get(timeZone)
+  if (label && (time?.local || time?.utc)) return label
   if (timeZone && time?.utc) {
     try {
       return (
