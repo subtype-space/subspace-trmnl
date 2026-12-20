@@ -123,6 +123,8 @@ export type FlightDisplayData = {
   metric?: boolean
   stale?: boolean
   suspended?: boolean
+  awaitingDeparture?: boolean
+  trackedTail?: string
   byTail?: boolean // looked up by aircraft registration; labels the header "Aircraft" when there's no airline
   notFound?: boolean // AeroDataBox answered with no flight; renders a compact card instead of an empty route
 }

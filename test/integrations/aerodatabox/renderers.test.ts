@@ -291,7 +291,9 @@ describe('renderMarkup', () => {
     expect(half).not.toContain('ARRIVING IN')
 
     const likely = renderMarkup({ ...arrived, status: 'Likely Arrived' }, 'full', 0, 'https://example.com')
-    expect(likely).toContain('>ARRIVED<')
+    expect(likely).not.toContain('>ARRIVED<')
+    expect(likely).toContain('>LAST ETA<')
+    expect(likely).not.toContain('5h 12m ago')
     expect(likely).not.toContain('>Arriving<')
 
     // no countdown data: fall back to the landing clock

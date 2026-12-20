@@ -47,7 +47,7 @@ function deviationHtml(dev: Deviation | null, layout: DeviationLayout, prefix: '
 
 // No-telemetry countdown: before wheels-up we count down to departure, after to arrival.
 function countdown(f: FlightDisplayData): { preDeparture: boolean; mins: number | null } {
-  const preDeparture = f.minsToDeparture != null && f.minsToDeparture > 0
+  const preDeparture = f.awaitingDeparture ?? (f.minsToDeparture != null && f.minsToDeparture > 0)
   return { preDeparture, mins: preDeparture ? f.minsToDeparture : f.minsRemaining }
 }
 
@@ -63,6 +63,9 @@ function isArrived(f: FlightDisplayData): boolean {
 // `past` marks the landed state: historical, so the row renders it quieter than a live countdown.
 function progressItem(f: FlightDisplayData): { label: string; value: string; past?: boolean } | null {
   if (f.suspended) return null
+  if (f.status === 'Likely Arrived') {
+    return f.eta === '--' ? null : { label: 'LAST ETA', value: escapeHtml(f.eta), past: true }
+  }
   if (isArrived(f)) {
     // bit of a misnomer. eta resolves to actual times in priority:
     // runwayTime > revisedTime > predictedTime > scheduledTime
@@ -115,7 +118,8 @@ function formatFlightCode(f: FlightDisplayData): { airlineName: string; flightCo
     airlineCode && f.flightIata.startsWith(airlineCode)
       ? `${airlineCode} ${f.flightIata.slice(airlineCode.length)}`
       : f.flightIata
-  return { airlineName, flightCode }
+  // Keep the target identifiable across rotations, including on quadrant screens.
+  return { airlineName: f.trackedTail ? 'Tail ' + f.trackedTail : airlineName, flightCode }
 }
 
 /**
@@ -306,7 +310,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
         ${airlineName ? `<span class="airline-name">${escapeHtml(airlineName)}</span>` : ''}
         <span class="flight-number">${escapeHtml(flightCode)}</span>
         <span class="flight-status">${escapeHtml(f.status)}${f.delayString ? ` <span class="flight-adherence">${escapeHtml(f.delayString)}</span>` : ''}</span>
-        <span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>
+        ${f.aircraftModel === '--' ? '' : `<span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>`}
       </div>
     </div>
     <div class="flight-arc-wrap">
@@ -358,7 +362,9 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
   const primary = progressItem(f)
   const telemetry = telemetryParts(f, false)
   const aircraftStat =
-    variant === 'half_horizontal' ? `<span class="stat-item flight-stat-aircraft">${escapeHtml(f.aircraftModel)}</span>` : ''
+    variant === 'half_horizontal' && f.aircraftModel !== '--'
+      ? `<span class="stat-item flight-stat-aircraft">${escapeHtml(f.aircraftModel)}</span>`
+      : ''
   const primaryStat = primary
     ? `<span class="stat-item${primary.past ? ' stat-item--past' : ''}"><span class="stat-label">${primary.label}</span> <span class="stat-value">${primary.value}</span></span>`
     : ''
@@ -377,7 +383,7 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
         ${airlineName ? `<span class="airline-name">${escapeHtml(airlineName)}</span>` : ''}
         <span class="flight-number">${escapeHtml(flightCode)}</span>
         <span class="flight-status">${escapeHtml(f.status)}</span>
-        <span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>
+        ${f.aircraftModel === '--' ? '' : `<span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>`}
       </div>
       ${embedRouteInTop ? routeHtml : ''}
       ${embedRouteInTop ? statsHtml : ''}

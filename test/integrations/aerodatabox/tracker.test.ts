@@ -158,3 +158,41 @@ it('rotates all targets in saved order by default and resets after edits', () =>
   list.reverse()
   expect(pick()).toBe('N12')
 })
+
+it.each(['Boarding', 'CheckIn', 'GateClosed', 'Delayed'] as const)('keeps overdue %s flights on the ground', (status) => {
+  vi.advanceTimersByTime(65 * minute)
+  const data = buildFlightDisplayData({ ...flight, status })
+  expect(data.progressPct).toBe(0)
+  const html = renderMarkup(data, 'full', 0, 'https://example.org')
+  expect(html).toContain('Gate B&lt;2')
+  expect(html).not.toMatch(/ARRIVING IN|DEPARTS IN|% flown/)
+})
+it('bases the preflight verdict on departure and the airborne verdict on arrival', () => {
+  const arrival = { ...flight.arrival, revisedTime: flight.arrival.scheduledTime }
+  expect(buildFlightDisplayData({ ...flight, arrival }).delayString).toBe('Delayed')
+  expect(buildFlightDisplayData({ ...flight, arrival, status: 'EnRoute' }).delayString).toBe('On time')
+})
+it('keeps a positive countdown for the final seconds before departure', () => {
+  vi.advanceTimersByTime(50 * minute - 10000)
+  const data = buildFlightDisplayData(flight)
+  expect(data.minsToDeparture).toBe(1)
+  expect(renderMarkup(data, 'full', 0, 'https://example.org')).toContain('DEPARTS IN')
+})
+it('shows the tracked registration with the airline flight on every size without placeholder aircraft', () => {
+  const data = { ...buildFlightDisplayData(flight), byTail: true, trackedTail: 'N12345' }
+  for (const variant of ['full', 'half_horizontal', 'half_vertical', 'quadrant'] as const) {
+    const html = renderMarkup(data, variant, 0, 'https://example.org')
+    expect(html).toContain('Tail N12345')
+    expect(html).toContain('UA123')
+    expect(html).not.toContain('>--<')
+  }
+})
+
+it('distinguishes an elapsed ETA from a confirmed landing', () => {
+  vi.setSystemTime(new Date('2026-05-02T06:00Z'))
+  const data = buildFlightDisplayData({ ...flight, status: 'EnRoute' })
+  expect(data.status).toBe('Likely Arrived')
+  const html = renderMarkup(data, 'full', 0, 'https://example.org')
+  expect(html).toContain('LAST ETA')
+  expect(html).not.toMatch(/>ARRIVED<|Baggage 6/)
+})
