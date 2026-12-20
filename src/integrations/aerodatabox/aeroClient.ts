@@ -1,10 +1,12 @@
 import type { AeroFlightContract } from '../../types/aerodatabox/types.js'
 import { logger } from '../../utils/logger.js'
-import { getDepartureUtcMs } from './statusMapper.js'
-import type { Provider, CacheEntry, CacheTtls, SearchBy } from '../../types/aerodatabox/types.js'
+import { getDepartureUtcMs, getArrivalUtcMs } from './statusMapper.js'
+import type { Provider, CacheEntry, CacheTtls, SearchBy, UsageEvent } from '../../types/aerodatabox/types.js'
 
-
-const PROVIDERS: Record<Provider, { baseUrl: string; minIntervalMs: number; headers: (key: string) => Record<string, string> }> = {
+const PROVIDERS: Record<
+  Provider,
+  { baseUrl: string; minIntervalMs: number; headers: (key: string) => Record<string, string> }
+> = {
   apimarket: {
     baseUrl: 'https://prod.api.market/api/v1/aedbx/aerodatabox',
     minIntervalMs: 550,
@@ -22,12 +24,30 @@ const PROVIDERS: Record<Provider, { baseUrl: string; minIntervalMs: number; head
   },
 }
 
+type Lookup = { data: AeroFlightContract | null; stale: boolean }
+const HOUR = 3600000
+
+// Rank the operation before comparing update timestamps across codeshares.
+function rank(flight: AeroFlightContract, now = Date.now()) {
+  const dep = getDepartureUtcMs(flight)
+  const arr = getArrivalUtcMs(flight)
+  const active = ['Departed', 'EnRoute', 'Approaching'].includes(flight.status)
+  const settled = ['Arrived', 'Diverted'].includes(flight.status)
+  if (!settled && (arr == null || arr + HOUR / 2 >= now)) {
+    if (active) return 0
+    if (flight.status === 'Boarding' || flight.status === 'GateClosed') return 1
+    if (dep != null && dep <= now && (arr != null || dep > now - 2 * HOUR)) return 1
+    if (dep != null && dep > now) return 2 + (dep - now) / HOUR
+  }
+  return Infinity
+}
+
 export class AeroClient {
   private readonly provider: (typeof PROVIDERS)[Provider]
   private readonly apiKey: string
 
   private readonly cache = new Map<string, CacheEntry>()
-  private readonly inflight = new Map<string, Promise<AeroFlightContract | null>>()
+  private readonly inflight = new Map<string, Promise<Lookup>>()
 
   private readonly ttl: CacheTtls
 
@@ -36,13 +56,18 @@ export class AeroClient {
   private processing = false
   private readonly queue: Array<() => void> = []
 
-  constructor(apiKey: string, provider: Provider, ttl: CacheTtls) {
+  constructor(
+    apiKey: string,
+    provider: Provider,
+    ttl: CacheTtls,
+    private readonly record: (event: UsageEvent) => void = () => {}
+  ) {
     this.apiKey = apiKey
     this.provider = PROVIDERS[provider]
     this.ttl = ttl
     logger.info(`[AERO] Using provider: ${provider}`)
     logger.info(
-      `[AERO] Cache TTLs (min): active=${ttl.activeMs / 60000} settled=${ttl.settledMs / 60000} notFound=${ttl.notFoundMs / 60000} nearDeparture=${ttl.nearDepartureMs / 60000} nearDepartureWindow=${ttl.nearDepartureWindowMs / 60000}`,
+      `[AERO] Cache TTLs (min): active=${ttl.activeMs / 60000} settled=${ttl.settledMs / 60000} notFound=${ttl.notFoundMs / 60000} nearDeparture=${ttl.nearDepartureMs / 60000} nearDepartureWindow=${ttl.nearDepartureWindowMs / 60000}`
     )
   }
 
@@ -77,10 +102,10 @@ export class AeroClient {
    * Get the appropriate cache TTL based on the flight status so we encourage the usage of the cache
    * Active flights get a time to live of 30 minutes in the cache, while settled flights get a time to live of 4 hours
    * Flights departing within 2 hours (no wheels-up yet) get 15 minutes so check-in/gate/delay updates show up quickly
-   * 
+   *
    * Caching null hits for a given flight number is also important to avoid repeated API calls for non-existent flights
    * According to google - this is called negative caching
-   * 
+   *
    * @param data The cached AeroFlightContract, or null if the flight was not found
    * @returns The time to live in milliseconds for the cache entry based on the flight status
    */
@@ -108,9 +133,9 @@ export class AeroClient {
    * @param searchBy 'number' for a flight number, 'reg' for a tail number
    * @param flightNumber The flight or tail number to perform an API call for a search
    * @returns An AeroFlightContract object, an error if a search failed, or null if no flight was found
-   * 
+   *
    * Note: This function is not cached, and will always perform an API call. Use getFlightCached() for caching.
-   * 
+   *
    * @throws {Error} If the API call fails or returns an error response
    */
   async getFlight(searchBy: SearchBy, flightNumber: string): Promise<AeroFlightContract | null> {
@@ -119,6 +144,7 @@ export class AeroClient {
     return this.enqueue(async () => {
       logger.debug(`[AERO] GET ${url}`)
 
+      this.record('request')
       let res: Response
       try {
         res = await fetch(url, {
@@ -147,78 +173,78 @@ export class AeroClient {
       // Trying to debug code-share flight numbers since AeroDataBox isn't returning
       // Determining percentage of userbase that is seeing this error
       if (best?.status === 'CanceledUncertain') {
-        logger.info(`[AERO] Possible codeShare flight. CanceledUncertain for ${flightNumber} (lastUpdated: ${best.lastUpdatedUtc ?? 'unknown'})`)
+        this.record('uncertain')
+        logger.info(
+          `[AERO] Possible codeShare flight. CanceledUncertain for ${flightNumber} (lastUpdated: ${best.lastUpdatedUtc ?? 'unknown'})`
+        )
       }
       return best
     })
   }
 
-  /**
-   * Flight lookup method using API with caching. Wraps around getFlight() to provide caching and inflight request deduplication
-   * @param searchBy 'number' for a flight number, 'reg' for a tail number
-   * @param flightNumber The flight or tail number to perform an API search for
-   * @returns An AeroFlightContract or null - null cases are caught by the flightMarkupController
-   */
-  async getFlightCached(searchBy: SearchBy, flightNumber: string): Promise<AeroFlightContract | null> {
-    logger.info(`[AERO] retrieving flight information for ${searchBy} ${flightNumber}`)
-    const key = `${searchBy}:${flightNumber}`
-    const now = Date.now()
-    const cached = this.cache.get(key)
-    if (cached && now - cached.at < this.getTtl(cached.data)) {
-      logger.debug(`[AERO] Cache hit for ${flightNumber}`)
-      return cached.data
-    }
+  private expiresAt(entry: CacheEntry) {
+    // Entering the departure window may shorten a TTL. Leaving it must never revive an expired result.
+    entry.expiresAt = Math.min(entry.expiresAt, entry.at + this.getTtl(entry.data))
+    return entry.expiresAt
+  }
 
+  // Give positive results one extra hour after expiry. Never reuse expired misses.
+  private usable(entry: CacheEntry) {
+    return Date.now() < this.expiresAt(entry) + (entry.data ? HOUR : 0)
+  }
+
+  prune() {
+    for (const [key, entry] of this.cache) if (!this.usable(entry)) this.cache.delete(key)
+  }
+
+  isPriority(key: string) {
+    const entry = this.cache.get(key)
+    if (!entry?.data || !this.usable(entry)) return false
+    const flight = entry.data
+    if (['Canceled', 'CanceledUncertain', 'Diverted', 'Arrived'].includes(flight.status)) return false
+    return rank(flight) <= 2 + this.ttl.nearDepartureWindowMs / HOUR
+  }
+
+  async getFlightCached(searchBy: SearchBy, flightNumber: string): Promise<Lookup> {
+    const key = `${searchBy}:${flightNumber}`
+    const cached = this.cache.get(key)
+    if (cached && Date.now() < this.expiresAt(cached)) {
+      this.record(cached.data ? 'hit' : 'negative')
+      return { data: cached.data, stale: false }
+    }
     const existing = this.inflight.get(key)
     if (existing) return existing
 
-    logger.debug(`[AERO] Cache miss for ${flightNumber}`)
-    const promise = (async () => {
-      const data = await this.getFlight(searchBy, flightNumber)
-      this.cache.set(key, { data, at: Date.now(), status: data?.status ?? null })
-      this.inflight.delete(key)
-      return data
-    })().catch((err) => {
-      this.inflight.delete(key)
-      // Return stale cache on error if available
-      const stale = this.cache.get(key)
-      if (stale) {
-        logger.warn(`[AERO] Fetch failed for ${flightNumber}, returning stale cache: ${String(err)}`)
-        return stale.data
-      }
-      throw err
-    })
-
+    this.record('miss')
+    const promise = this.getFlight(searchBy, flightNumber)
+      .then((data) => {
+        const at = Date.now()
+        this.cache.set(key, { data, at, expiresAt: at + this.getTtl(data) })
+        return { data, stale: false }
+      })
+      .catch((err) => {
+        this.record('failure')
+        if (cached?.data && this.usable(cached)) {
+          logger.warn(`[AERO] Fetch failed for ${flightNumber}, returning stale cache: ${String(err)}`)
+          return { data: cached.data, stale: true }
+        }
+        throw err
+      })
+      .finally(() => this.inflight.delete(key))
     this.inflight.set(key, promise)
     return promise
   }
 
-  /**
-   * API can return an array of multiple AeroFlightContracts for the same flight number
-   * With different times, we filter out cargo flights, and choose the best flight based on the lastUpdated timestamp
-   * 
-   * This is used privately by getFlight() to pick the best flight from the API response and not used outside this class
-   * 
-   * @param flights An array of AeroFlightContract objects returned from the API for the same flight number
-   * @returns The best flight AeroFlightContract object, or null if no suitable flight was found
-   */
   private pickBestFlight(flights: AeroFlightContract[]): AeroFlightContract | null {
     const candidates = flights.filter((f) => !f.isCargo)
     if (candidates.length === 0) return null
     if (candidates.length === 1) return candidates[0]
 
-    // Pick the most recently updated entry — the API may return multiple
-    // entries for the same physical flight (e.g. operator + codeshare) with
-    // different freshness levels
-    return candidates.reduce((best, flight) => {
-      const bestTime = this.getLastUpdated(best)
-      const flightTime = this.getLastUpdated(flight)
-      return flightTime > bestTime ? flight : best
-    })
+    const now = Date.now()
+    return candidates.sort((a, b) => rank(a, now) - rank(b, now) || this.getLastUpdated(b) - this.getLastUpdated(a))[0]
   }
 
   private getLastUpdated(flight: AeroFlightContract): number {
-    if (flight.lastUpdatedUtc) return new Date(flight.lastUpdatedUtc).getTime()
-    return 0
+    return Date.parse(flight.lastUpdatedUtc?.replace(' ', 'T') ?? '') || 0
   }
 }

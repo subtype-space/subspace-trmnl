@@ -1,3 +1,4 @@
+import type { FlightPreferences, UsageEvent } from '../types/aerodatabox/types.js'
 /**
  * I don't feel like messing around with postgres right now, so a file based lightweight db will do for now
  * If it's running in HA, then using postgres would be the better option
@@ -24,6 +25,7 @@ export type TrmnlFlightSettings = {
   user_uuid: string
   flight_numbers?: string | null
   tail_numbers?: string | null
+  preferences?: FlightPreferences
   plugin_setting_id?: number | null
 }
 
@@ -43,6 +45,10 @@ export function initTrmnlDB() {
   logger.info('[ DB ] Init DB')
   const db = getDb()
   db.exec(`
+  create table if not exists flight_usage (
+    day text not null, provider text not null, event text not null, count integer not null,
+    primary key(day, provider, event)
+  );
   create table if not exists trmnl_connections (
     access_token_hash text primary key,
     user_uuid text,
@@ -67,6 +73,7 @@ export function initTrmnlDB() {
   );
 `)
   const flightCols = db.prepare('pragma table_info(trmnl_flight_settings)').all() as { name: string }[]
+  if (!flightCols.some(c => c.name === 'preferences')) db.exec('alter table trmnl_flight_settings add column preferences text')
   if (!flightCols.some((c) => c.name === 'tail_numbers')) db.exec('alter table trmnl_flight_settings add column tail_numbers text')
 }
 
@@ -273,7 +280,7 @@ export async function getFlightSettingsByUuid(userUuid: string): Promise<TrmnlFl
   const row = db
     .prepare(
       `
-      select user_uuid, flight_numbers, tail_numbers, plugin_setting_id, updated_at
+      select user_uuid, flight_numbers, tail_numbers, preferences, plugin_setting_id, updated_at
       from trmnl_flight_settings
       where user_uuid = ?
     `
@@ -283,6 +290,7 @@ export async function getFlightSettingsByUuid(userUuid: string): Promise<TrmnlFl
         user_uuid: string
         flight_numbers: string | null
         tail_numbers: string | null
+        preferences: string | null
         plugin_setting_id: number | null
         updated_at: number
       }
@@ -294,6 +302,7 @@ export async function getFlightSettingsByUuid(userUuid: string): Promise<TrmnlFl
     user_uuid: row.user_uuid,
     flight_numbers: row.flight_numbers,
     tail_numbers: row.tail_numbers,
+    preferences: row.preferences ? JSON.parse(row.preferences) : undefined,
     plugin_setting_id: row.plugin_setting_id,
   }
 }
@@ -309,14 +318,43 @@ export async function upsertFlightSettings(input: TrmnlFlightSettings) {
   db.prepare(
     `
     insert into trmnl_flight_settings (
-      user_uuid, flight_numbers, tail_numbers, plugin_setting_id, updated_at
+      user_uuid, flight_numbers, tail_numbers, preferences, plugin_setting_id, updated_at
     )
-    values (?, ?, ?, ?, ?)
+    values (?, ?, ?, ?, ?, ?)
     on conflict(user_uuid) do update set
+      preferences = coalesce(excluded.preferences, trmnl_flight_settings.preferences),
       flight_numbers = coalesce(excluded.flight_numbers, trmnl_flight_settings.flight_numbers),
       tail_numbers = coalesce(excluded.tail_numbers, trmnl_flight_settings.tail_numbers),
       plugin_setting_id = coalesce(excluded.plugin_setting_id, trmnl_flight_settings.plugin_setting_id),
       updated_at = excluded.updated_at
   `
-  ).run(userUuid, flightNumbers, tailNumbers, pluginSettingId, Date.now())
+  ).run(userUuid, flightNumbers, tailNumbers, input.preferences ? JSON.stringify(input.preferences) : null, pluginSettingId, Date.now())
+}
+
+export function checkDatabase() {
+  getDb().prepare('select preferences from trmnl_flight_settings limit 1').get()
+}
+
+let warnedMonth = ''
+export function recordFlightUsage(event: UsageEvent) {
+  const { provider, monthlyUnits } = config.aerodatabox
+  const now = new Date()
+  const day = now.toISOString().slice(0, 10)
+  const month = day.slice(0, 7)
+  try {
+    const db = getDb()
+    db.prepare(`insert into flight_usage values (?, ?, ?, 1)
+      on conflict(day, provider, event) do update set count = count + 1`).run(day, provider, event)
+    if (event !== 'request' || warnedMonth === month) return
+    const requests = db.prepare("select sum(count) from flight_usage where provider = ? and event = 'request' and day >= ?")
+      .pluck().get(provider, month + '-01') as number
+    const days = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
+    const projected = Math.round((2 * requests * days) / now.getUTCDate())
+    if (projected > monthlyUnits) {
+      warnedMonth = month
+      logger.warn(`[AERO] ${provider} projected usage ${projected} units exceeds ${monthlyUnits} for ${month}`)
+    }
+  } catch (err) {
+    logger.warn('[AERO] Could not record usage', String(err))
+  }
 }

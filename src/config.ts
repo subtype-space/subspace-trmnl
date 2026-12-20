@@ -55,6 +55,7 @@ export const config = {
     },
     aerodatabox: {
         apiKey:         process.env.AERODATABOX_API_KEY ?? '',
+        monthlyUnits: Number(process.env.AERODATABOX_MONTHLY_UNITS) || (process.env.AERODATABOX_PROVIDER === 'direct' ? 40000 : 50000),
         provider:       (process.env.AERODATABOX_PROVIDER ?? 'apimarket') as Provider,
         ttl: {
             // TRMNL refresh is capped at 30 min, so devices see ~2 renders per cached fetch — time-based fields (countdowns,

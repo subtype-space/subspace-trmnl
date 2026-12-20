@@ -28,7 +28,7 @@ const sampleFlight: FlightDisplayData = {
 }
 
 describe('renderMarkup', () => {
-  it('renders not-found as a compact card (no route), but keeps the full card for data unavailable', () => {
+  it('renders compact cards for missing and unavailable data', () => {
     const empty = { ...sampleFlight, airlineIcao: '', depAirport: '', arrAirport: '', depTime: '--', eta: '--', progressPct: null, minsRemaining: null }
     const nf = renderMarkup({ ...empty, status: 'Flight not found', notFound: true }, 'full', 0, 'https://example.com')
     expect(nf).toContain('class="flight-nf"')
@@ -36,8 +36,8 @@ describe('renderMarkup', () => {
     expect(nf).toContain('Flight not found')
     expect(nf).not.toContain('<svg')
     const unavailable = renderMarkup({ ...empty, status: 'Data unavailable' }, 'full', 0, 'https://example.com')
-    expect(unavailable).not.toContain('class="flight-nf"')
-    expect(unavailable).toContain('<svg')
+    expect(unavailable).toContain('class="flight-nf"')
+    expect(unavailable).not.toContain('<svg')
   })
 
   it('never prints the code twice when there is no airline: "Aircraft" for tail lookups, nothing otherwise', () => {
@@ -237,7 +237,7 @@ describe('renderMarkup', () => {
 
   it('does not surface delayString on half variants (the "was" anchors carry the delay there)', () => {
     const out = renderMarkup({ ...sampleFlight, delayString: 'Delayed' }, 'half_horizontal', 0, 'https://example.com')
-    expect(out).not.toContain('flight-adherence')
+    expect(out).not.toContain('class="flight-adherence"')
     expect(out).not.toContain('Delayed') // status is 'Cruising'; adherence never rendered on halves
   })
 

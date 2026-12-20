@@ -1,6 +1,14 @@
 // This module focuses on refining the flight metadata returned by the API
 // Do some more data massaging to produce a FlightDisplayData object that's passed back to the renderer.
-import type { AeroDepartureArrival, AeroFlightContract, AeroFlightStatus, AeroLocation, FlightDisplayData } from '../../types/aerodatabox/types.js'
+import type {
+  AeroDepartureArrival,
+  AeroFlightContract,
+  AeroFlightStatus,
+  AeroLocation,
+  FlightDisplayData,
+  FlightPreferences,
+  AeroTimeInfo,
+} from '../../types/aerodatabox/types.js'
 import { calcProgress, formatDelayString, formatHeading } from './formatters.js'
 
 // Past this point along the route, a low-altitude flight is descending toward
@@ -10,12 +18,11 @@ const DESCENT_PROGRESS_THRESHOLD = 50
 // Resolve altitude in feet from location data.
 // The API sometimes returns feet=0 with a valid meter value, so we prefer
 // any non-zero value and convert meters as a fallback before trying pressureAltitude.
-// TODO: Expose a FT vs Meter preference in the settings UI
 function resolveAltFt(loc: AeroLocation): number | undefined {
   const fromAlt = loc.altitude?.feet || (loc.altitude?.meter != null ? loc.altitude.meter * 3.28084 : undefined)
   const fromPress =
     loc.pressureAltitude?.feet || (loc.pressureAltitude?.meter != null ? loc.pressureAltitude.meter * 3.28084 : undefined)
-  return (fromAlt || fromPress) ?? (fromAlt ?? fromPress)
+  return (fromAlt || fromPress) ?? fromAlt ?? fromPress
 }
 
 export function mapAeroStatus(status: AeroFlightStatus): string {
@@ -38,8 +45,9 @@ export function mapAeroStatus(status: AeroFlightStatus): string {
     case 'Delayed':
       return 'Delayed'
     case 'Canceled':
-    case 'CanceledUncertain':
       return 'Canceled'
+    case 'CanceledUncertain':
+      return 'Status Unconfirmed'
     case 'Diverted':
       return 'Diverted'
     default:
@@ -99,28 +107,39 @@ function inferProgressFromStatus(status: AeroFlightStatus): number | null {
   }
 }
 
-// Extract HH:MM from the API's local time string (e.g. "2026-02-11 12:39-05:00" -> "12:39")
-function formatLocalTime(timeInfo: { local?: string } | undefined): string {
-  if (!timeInfo?.local) return '--'
-  const match = timeInfo.local.match(/\d{4}-\d{2}-\d{2}\s(\d{2}:\d{2})/)
-  return match ? match[1] : '--'
+function effectiveTime(point: AeroDepartureArrival) {
+  return point.runwayTime ?? point.revisedTime ?? point.predictedTime ?? point.scheduledTime
 }
 
-// Format departure time in the departure airport's local timezone
-function formatDepTime(flight: AeroFlightContract): string {
-  const timeInfo = flight.departure.runwayTime ?? flight.departure.revisedTime ?? flight.departure.scheduledTime
-  return formatLocalTime(timeInfo)
+function formatLocalTime(time: AeroTimeInfo | undefined, twelveHour = false): string {
+  const match = time?.local?.match(/[T ](\d{2}):(\d{2})/)
+  if (!match) return '--'
+  const hour = Number(match[1])
+  return twelveHour ? `${hour % 12 || 12}:${match[2]} ${hour < 12 ? 'AM' : 'PM'}` : `${match[1]}:${match[2]}`
 }
 
-// Format ETA in the arrival airport's local timezone
-function formatEta(flight: AeroFlightContract): string {
-  const timeInfo =
-    flight.arrival.runwayTime ?? flight.arrival.revisedTime ?? flight.arrival.predictedTime ?? flight.arrival.scheduledTime
-  return formatLocalTime(timeInfo)
+function zone(point: AeroDepartureArrival): string {
+  const time = effectiveTime(point)
+  const timeZone = point.airport.timeZone
+  if (timeZone && time?.utc) {
+    try {
+      return (
+        new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'short' })
+          .formatToParts(parseUtcMs(time.utc))
+          .find((part) => part.type === 'timeZoneName')?.value ?? ''
+      )
+    } catch {
+      /* Invalid provider timezone, use the supplied offset. */
+    }
+  }
+  const offset = time?.local?.match(/([+-]\d\d:\d\d)$/)?.[1]
+  return offset ? 'UTC' + offset.replace(/:00$/, '') : ''
 }
 
-function formatScheduled(point: AeroDepartureArrival): string {
-  return formatLocalTime(point.scheduledTime)
+// Compare local calendar dates, independent of elapsed flight time and DST.
+function localDay(point: AeroDepartureArrival) {
+  const date = effectiveTime(point)?.local?.slice(0, 10)
+  return date ? Date.parse(date) / 86400000 : NaN
 }
 
 // Parse UTC time string from API (handles "2026-02-11 08:28Z" format with space instead of T)
@@ -140,21 +159,18 @@ function calcDelayMin(point: AeroDepartureArrival): number | null {
   return Math.round((effectiveMs - scheduledMs) / 60_000)
 }
 
-// Get best arrival time as UTC ms for comparison
-function getArrivalUtcMs(flight: AeroFlightContract): number | null {
-  const timeInfo =
-    flight.arrival.runwayTime ?? flight.arrival.revisedTime ?? flight.arrival.predictedTime ?? flight.arrival.scheduledTime
-  if (!timeInfo?.utc) return null
-  const ms = parseUtcMs(timeInfo.utc)
-  return isNaN(ms) ? null : ms
+function pointMs(point: AeroDepartureArrival) {
+  const utc = effectiveTime(point)?.utc
+  const ms = utc ? parseUtcMs(utc) : NaN
+  return Number.isFinite(ms) ? ms : null
 }
 
-// Get best departure time as UTC ms for time-based progress
-export function getDepartureUtcMs(flight: AeroFlightContract): number | null {
-  const timeInfo = flight.departure.runwayTime ?? flight.departure.revisedTime ?? flight.departure.scheduledTime
-  if (!timeInfo?.utc) return null
-  const ms = parseUtcMs(timeInfo.utc)
-  return isNaN(ms) ? null : ms
+export function getArrivalUtcMs(flight: AeroFlightContract) {
+  return pointMs(flight.arrival)
+}
+
+export function getDepartureUtcMs(flight: AeroFlightContract) {
+  return pointMs(flight.departure)
 }
 
 // Calculate progress from elapsed time between departure and arrival
@@ -174,16 +190,21 @@ const PREFLIGHT_STATUSES: AeroFlightStatus[] = ['Expected', 'CheckIn', 'Boarding
 const LIKELY_ARRIVED_BUFFER_MS = 30 * 60 * 1000 // 30 minutes
 
 // Builds the gigantic object that the renderer uses to display the flight tile
-export function buildFlightDisplayData(flight: AeroFlightContract): FlightDisplayData {
-  const loc = flight.location
+export function buildFlightDisplayData(
+  flight: AeroFlightContract,
+  prefs: FlightPreferences = {},
+  stale = false
+): FlightDisplayData {
   const isActive = ACTIVE_STATUSES.includes(flight.status)
   const isPreflight = PREFLIGHT_STATUSES.includes(flight.status)
 
   // Check if flight is likely arrived — active status but ETA passed by 30+ minutes
   const arrivalMs = getArrivalUtcMs(flight)
-  const likelyArrived = isActive && arrivalMs != null && Date.now() - arrivalMs > LIKELY_ARRIVED_BUFFER_MS
+  const likelyArrived = !stale && isActive && arrivalMs != null && Date.now() - arrivalMs > LIKELY_ARRIVED_BUFFER_MS
 
-  // Status — location data always takes priority over API status
+  const suspended = ['Canceled', 'CanceledUncertain', 'Diverted'].includes(flight.status)
+  const landed = likelyArrived || flight.status === 'Arrived'
+  const loc = isActive && !landed ? flight.location : undefined
   let status: string
   if (likelyArrived) {
     status = 'Likely Arrived'
@@ -209,34 +230,31 @@ export function buildFlightDisplayData(flight: AeroFlightContract): FlightDispla
   if (loc) {
     const altFeet = resolveAltFt(loc)
     if (altFeet != null) {
-      altitudeFt = altFeet < 500 ? 'Ground' : Math.round(altFeet).toLocaleString()
+      altitudeFt = altFeet < 500 ? 'Ground' : Math.round(prefs.metric ? altFeet * 0.3048 : altFeet).toLocaleString('en-US')
     }
   }
 
   // Speed
-  let speedMph = '--'
-  if (loc?.groundSpeed?.miPerHour != null) {
-    speedMph = Math.round(loc.groundSpeed.miPerHour).toLocaleString()
-  } else if (loc?.groundSpeed?.kt != null) {
-    speedMph = Math.round(loc.groundSpeed.kt * 1.15078).toLocaleString()
-  }
+  const speed = loc?.groundSpeed
+  const mph =
+    speed?.miPerHour ?? (speed?.kt != null ? speed.kt * 1.15078 : speed?.kmPerHour != null ? speed.kmPerHour / 1.609344 : null)
+  const speedMph = mph == null ? '--' : Math.round(prefs.metric ? mph * 1.609344 : mph).toLocaleString('en-US')
 
   // Heading
   const heading = formatHeading(loc?.trueTrack?.deg)
 
   // Departure (actual/revised) + scheduled "was" anchor + delay
-  const depTime = formatDepTime(flight)
-  const schedDep = formatScheduled(flight.departure)
+  const depTime = formatLocalTime(effectiveTime(flight.departure), prefs.twelveHour)
+  const schedDep = formatLocalTime(flight.departure.scheduledTime, prefs.twelveHour)
   const depDelayMin = calcDelayMin(flight.departure)
 
   // Arrival (actual/revised) + scheduled "was" anchor + delay
-  const eta = formatEta(flight)
-  const schedEta = formatScheduled(flight.arrival)
+  const eta = formatLocalTime(effectiveTime(flight.arrival), prefs.twelveHour)
+  const schedEta = formatLocalTime(flight.arrival.scheduledTime, prefs.twelveHour)
   const delayMin = calcDelayMin(flight.arrival)
 
-
   let delayString = formatDelayString(delayMin)
-  if (delayString && (status === 'Delayed' || status === 'Canceled' || status === 'Diverted')) delayString = null
+  if (delayString && (status === 'Delayed' || suspended)) delayString = null
 
   // Countdowns (from now) — power the no-telemetry fallback tile (departs-in before wheels-up, arrives-in after)
   const departureMs = getDepartureUtcMs(flight)
@@ -255,7 +273,7 @@ export function buildFlightDisplayData(flight: AeroFlightContract): FlightDispla
       const diffDays = Math.floor(diffMs / 86_400_000)
 
       if (diffMin < 1) lastUpdated = 'just now'
-      else if (diffMin < 60) lastUpdated = 'recently'
+      else if (diffMin < 60) lastUpdated = `${diffMin}m ago`
       else if (diffHr < 24) lastUpdated = `${diffHr}h ago`
       else if (diffDays === 1) lastUpdated = 'yesterday'
       else lastUpdated = `${diffDays}d ago`
@@ -264,7 +282,9 @@ export function buildFlightDisplayData(flight: AeroFlightContract): FlightDispla
 
   // Progress — location data takes priority, then time-based, then infer from status
   let progressPct: number | null
-  if (likelyArrived) {
+  if (suspended) {
+    progressPct = null
+  } else if (landed) {
     progressPct = 100
   } else if (loc) {
     progressPct = calcProgress(
@@ -285,7 +305,24 @@ export function buildFlightDisplayData(flight: AeroFlightContract): FlightDispla
     progressPct = calcTimeBasedProgress(flight) ?? inferProgressFromStatus(flight.status)
   }
 
+  const approaching =
+    flight.status === 'Approaching' || status === 'Descending' || (isActive && minsRemaining != null && minsRemaining <= 30)
+  const airportInfo: string[] = []
+  if (!suspended) {
+    const point = landed || approaching ? flight.arrival : isPreflight ? flight.departure : undefined
+    if (landed && point?.baggageBelt) airportInfo.push('Baggage ' + point.baggageBelt)
+    if (point?.terminal) airportInfo.push('Terminal ' + point.terminal)
+    if (point?.gate && airportInfo.length < 2) airportInfo.push('Gate ' + point.gate)
+  }
+  const dayOffset = localDay(flight.arrival) - localDay(flight.departure)
   return {
+    stale,
+    suspended,
+    airportInfo,
+    metric: prefs.metric,
+    depZone: zone(flight.departure),
+    arrZone: zone(flight.arrival),
+    dayOffset: Number.isFinite(dayOffset) ? dayOffset : 0,
     flightIata: flight.number.replace(/\s/g, ''),
     airlineIata,
     airlineIcao,
@@ -299,12 +336,12 @@ export function buildFlightDisplayData(flight: AeroFlightContract): FlightDispla
     delayString,
     depTime,
     schedDep,
-    depDelayMin,
+    depDelayMin: suspended ? null : depDelayMin,
     eta,
     schedEta,
-    delayMin,
-    minsToDeparture,
-    minsRemaining,
+    delayMin: suspended ? null : delayMin,
+    minsToDeparture: suspended || isActive || landed ? null : minsToDeparture,
+    minsRemaining: suspended ? null : minsRemaining,
     progressPct,
     lastUpdated,
   }
