@@ -57,11 +57,11 @@ These are required if you are running TRMNL plugins (metro or flight tracker).
 
 ## Flight tracker
 
-Track up to 20 unique flight numbers and registrations combined. Settings support mixed ordering, removal, a pinned target, metric units and a 12-hour clock. Existing installations keep round-robin rotation, imperial units and a 24-hour clock.
+Track up to 20 unique flight numbers and registrations combined. Settings support a pinned flight, metric units and a 12-hour clock.
 
-Active rotation gives cached active, boarding or soon-departing flights twice the weight of other entries. A refresh looks up at most one target. Airport clocks use local dates, with a signed day offset for arrivals. Gate, terminal and baggage details depend on provider coverage. If a refresh fails, the display can show labeled last known data for up to an hour after cache expiry.
+By default, the display rotates through all entries equally. "Prioritize active flights" gives cached active, boarding or soon-departing flights two turns, and other entries one. A refresh looks up at most one target. Airport clocks use local dates, with a signed day offset for arrivals. Gate, terminal and baggage details depend on provider coverage. If a refresh fails, the display can show labeled last known data for up to an hour after cache expiry.
 
-Closest flight mode shows the nearest airborne plane within 25 nautical miles of a saved location. adsb.lol supplies the position and AeroDataBox supplies the flight details by callsign. If there is no match, or the daily cap is reached, the display shows the aircraft without a route. If adsb.lol is unavailable, the display rotates through the saved flights. Locations are rounded to two decimals (about 1 km). adsb.lol data is licensed under [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
+The closest flight overhead can take a turn in the rotation, next to the saved flights. With a pinned flight, the two take turns. It is the nearest airborne plane within 25 nautical miles of a saved location. adsb.lol supplies the position and AeroDataBox supplies the flight details by callsign. If AeroDataBox has no match, the display shows the aircraft without a route. If no plane is overhead, a service is unavailable or a quota is reached, the turn goes to the next saved flight. With no saved flights, the display shows a short message instead. Locations are rounded to two decimals (about 1 km). adsb.lol data is licensed under [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
 
 ### Operations
 

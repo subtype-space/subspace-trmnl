@@ -42,9 +42,9 @@ const flight = {
 }
 let aircraft: object[]
 let flights: object[]
-const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+const respond = async (url: string, _init?: RequestInit) =>
   url.includes('adsb.lol') ? Response.json({ ac: aircraft }) : Response.json(flights)
-)
+const fetchMock = vi.fn(respond)
 const aeroCalls = () => fetchMock.mock.calls.filter(([url]) => !url.includes('adsb.lol')).map(([url]) => url)
 
 // The controller holds its clients at module level, so load a fresh one per test to start with empty caches.
@@ -52,14 +52,14 @@ let markup: (uuid?: string) => Promise<string>
 beforeEach(async () => {
   aircraft = [plane]
   flights = [flight]
-  fetchMock.mockClear()
+  fetchMock.mockReset().mockImplementation(respond)
   vi.stubGlobal('fetch', fetchMock)
   vi.resetModules()
   const fresh = await import('../../../src/utils/dbConnector.js')
   fresh.initTrmnlDB()
   await fresh.upsertFlightSettings({
     user_uuid: 'u',
-    preferences: { rotation: 'nearby', twelveHour: true, location: { lat: 40, lon: -80 } },
+    preferences: { nearby: true, twelveHour: true, location: { lat: 40, lon: -80 } },
   })
   const { flightMarkupController } = await import('../../../src/v1/controllers/flights/flightMarkupController.js')
   markup = async () => {
@@ -72,7 +72,10 @@ beforeEach(async () => {
     return res.json.mock.calls[0][0].markup
   }
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 it('picks the closest airborne plane and skips parked, slow, low, stale and unnamed aircraft', async () => {
   aircraft = [
@@ -132,13 +135,17 @@ it('does not look up a callsign that is the tail number', async () => {
   expect(html).not.toContain('Climbing')
 })
 
-it('stops lookups at the daily cap and falls back to the basic card', async () => {
+it('treats the daily cap as a failure: message alone, next saved flight otherwise', async () => {
   const { recordFlightUsage } = await import('../../../src/utils/dbConnector.js')
+  // The cap resets at 00:00 UTC and each turn takes 6 hours, so start at midnight
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-05-01T00:00Z') })
   recordFlightUsage('nearby')
   recordFlightUsage('nearby')
-  const html = await markup()
+  expect(await markup()).toContain('Flights overhead temporarily unavailable')
   expect(aeroCalls()).toEqual([])
-  expect(html).toContain('UAL12')
+  await save({ flight_numbers: 'UA1,UA2' })
+  expect(await turns(3)).toEqual(['UA1', 'UA2', 'UA1'])
+  expect(await turns(2)).toContain('nearby')
 })
 
 it('separates an empty sky from an outage', async () => {
@@ -146,19 +153,101 @@ it('separates an empty sky from an outage', async () => {
   expect(await markup()).toContain('No flights overhead')
 })
 
-it('shows a saved flight when adsb.lol is down, or an outage message without one', async () => {
-  const down = () => fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }))
-  down()
-  expect(await markup()).toContain('Temporarily unavailable')
-  expect(aeroCalls()).toEqual([])
-
+async function save(settings: object) {
   const { upsertFlightSettings } = await import('../../../src/utils/dbConnector.js')
-  await upsertFlightSettings({ user_uuid: 'u', flight_numbers: 'UA12' })
-  down()
-  const html = await markup()
-  expect(aeroCalls()).toEqual([expect.stringContaining('/flights/number/UA12?')])
-  expect(html).toContain('EWR')
-  expect(html).not.toContain('Seen')
+  await upsertFlightSettings({ user_uuid: 'u', ...settings })
+}
+// 'nearby', or the saved flight that was looked up
+async function turns(count: number) {
+  const seen: string[] = []
+  for (let i = 0; i < count; i++) {
+    fetchMock.mockClear()
+    vi.setSystemTime(Date.now() + 6 * 3600_000) // expire caches so each turn shows up as a request
+    const html = await markup()
+    seen.push(html.includes('Seen') ? 'nearby' : (aeroCalls()[0]?.match(/number\/(\w+)/)?.[1] ?? 'none'))
+  }
+  return seen
+}
+
+it('takes one turn in the rotation after the saved flights', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  await save({ flight_numbers: 'UA1,UA2' })
+  expect(await turns(6)).toEqual(['UA1', 'UA2', 'nearby', 'UA1', 'UA2', 'nearby'])
+})
+
+it('is not dropped with 20 saved flights', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  await save({ flight_numbers: Array.from({ length: 20 }, (_, i) => `UA${i + 1}`).join(',') })
+  expect((await turns(21)).at(-1)).toBe('nearby')
+})
+
+it('takes turns with a pinned flight', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  await save({
+    flight_numbers: 'UA1,UA2',
+    preferences: { rotation: 'pin', pinned: 'number:UA2', nearby: true, location: { lat: 40, lon: -80 } },
+  })
+  expect(await turns(4)).toEqual(['UA2', 'nearby', 'UA2', 'nearby'])
+})
+
+it('gives its turn to a saved flight when nothing is overhead or adsb.lol is down', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  await save({ flight_numbers: 'UA1,UA2' })
+  aircraft = []
+  expect(await turns(4)).toEqual(['UA1', 'UA2', 'UA1', 'UA2'])
+  aircraft = [plane]
+  fetchMock.mockImplementation(async (url) =>
+    url.includes('adsb.lol') ? new Response(null, { status: 500 }) : Response.json(flights)
+  )
+  expect(await turns(4)).not.toContain('nearby')
+})
+
+// Both APIs can run out of quota. `status` is what each host answers.
+const limit = (status: { adsb: number; aero: number }) =>
+  fetchMock.mockImplementation(async (url) => {
+    const code = url.includes('adsb.lol') ? status.adsb : status.aero
+    return code === 200 ? respond(url) : new Response(null, { status: code, headers: { 'retry-after': '36000' } })
+  })
+
+it('adsb.lol quota used up: shows saved flights, and recovers after Retry-After', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  await save({ flight_numbers: 'UA1,UA2' })
+  limit({ adsb: 429, aero: 200 })
+  expect(await turns(5)).toEqual(['UA1', 'UA2', 'UA1', 'UA2', 'UA1'])
+  limit({ adsb: 200, aero: 200 })
+  vi.setSystemTime(Date.now() + 36000_000)
+  expect(await turns(3)).toContain('nearby')
+})
+
+it('adsb.lol quota used up with a pinned flight: shows the pinned flight every time', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  await save({
+    flight_numbers: 'UA1,UA2',
+    preferences: { rotation: 'pin', pinned: 'number:UA2', nearby: true, location: { lat: 40, lon: -80 } },
+  })
+  limit({ adsb: 429, aero: 200 })
+  expect(await turns(4)).toEqual(['UA2', 'UA2', 'UA2', 'UA2'])
+})
+
+it.each([429, 500])('adsb.lol answers %s with only the overhead option: shows a message', async (adsb) => {
+  limit({ adsb, aero: 200 })
+  expect(await markup()).toContain('Flights overhead temporarily unavailable')
+  expect(await markup()).toContain('Flights overhead temporarily unavailable')
+  expect(aeroCalls()).toEqual([])
+})
+
+it('AeroDataBox quota used up: never shows adsb.lol data alone', async () => {
+  limit({ adsb: 200, aero: 429 })
+  expect(await markup()).toContain('Flights overhead temporarily unavailable')
+  await save({ flight_numbers: 'UA1' })
+  for (const html of [await markup(), await markup()]) expect(html).toContain('Data unavailable')
+})
+
+it('both quotas used up: shows a clear state, with or without saved flights', async () => {
+  limit({ adsb: 429, aero: 429 })
+  expect(await markup()).toContain('Flights overhead temporarily unavailable')
+  await save({ flight_numbers: 'UA1' })
+  for (const html of [await markup(), await markup()]) expect(html).toContain('Data unavailable')
 })
 
 it('labels distance, direction and local time', () => {
@@ -175,16 +264,21 @@ it('validates, rounds and keeps the location', async () => {
     return res
   }
   for (const location of [undefined, '', '91, 0', '0, 181', 'Paris']) {
-    const res = await post({ rotation: 'nearby', location })
+    const res = await post({ nearby: '1', location })
     expect(res.status).toHaveBeenCalledWith(400)
     expect(res.redirect).not.toHaveBeenCalled()
   }
-  await post({ rotation: 'nearby', location: '38.94567,-77.4567' })
+  await post({ nearby: '1', location: '38.94567,-77.4567' })
   const saved = async () => (await db.getFlightSettingsByUuid('s'))?.preferences
-  expect(await saved()).toMatchObject({ rotation: 'nearby', location: { lat: 38.95, lon: -77.46 } })
-  await post({ rotation: 'all', flightNumbers: 'UA1' })
-  expect(await saved()).toMatchObject({ rotation: 'all', location: { lat: 38.95, lon: -77.46 } })
+  expect(await saved()).toMatchObject({ nearby: true, location: { lat: 38.95, lon: -77.46 } })
+  expect((await post({ location: 'Paris' })).status).toHaveBeenCalledWith(400)
+  await post({ flightNumbers: 'UA1', location: '38.95, -77.46' })
+  expect(await saved()).toMatchObject({ nearby: false, location: { lat: 38.95, lon: -77.46 } })
+  await post({ nearby: '1', location: '38.95, -77.46', flightNumbers: 'UA1', rotation: 'pin', pinned: 'nearby' })
+  expect(await saved()).toMatchObject({ rotation: 'pin', pinned: 'number:UA1' })
   const res = { type: vi.fn().mockReturnThis(), send: vi.fn() }
   await flightManageGetController({ query: { uuid: 's' } } as unknown as Request, res as unknown as ExpressResponse, vi.fn())
   expect(res.send.mock.calls[0][0]).toContain('value="38.95, -77.46"')
+  await post({ location: '' })
+  expect((await saved())?.location).toBeUndefined()
 })

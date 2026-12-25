@@ -13,13 +13,14 @@ export function parseList(raw = '') {
   ]
 }
 
-export function targetsFor(numbers: string, tails: string, order: string[] = []) {
-  const list = [
+// The closest flight overhead takes one normal turn, after the saved flights
+export const NEARBY = { id: '', searchBy: 'callsign' as SearchBy, key: 'nearby' }
+
+export function targetsFor(numbers: string, tails: string) {
+  return [
     ...parseList(numbers).map((id) => ({ id, searchBy: 'number' as SearchBy, key: 'number:' + id })),
     ...parseList(tails).map((id) => ({ id, searchBy: 'reg' as SearchBy, key: 'reg:' + id })),
   ]
-  const index = (key: string) => (order.includes(key) ? order.indexOf(key) : Infinity)
-  return list.sort((a, b) => index(a.key) - index(b.key))
 }
 
 type Cursor = { signature: string; weights: number[]; at: number }
@@ -31,7 +32,11 @@ export class Rotation {
   }
 
   pick(user: string, targets: ReturnType<typeof targetsFor>, prefs: FlightPreferences, priority: (key: string) => boolean) {
-    if (prefs.rotation === 'pin') return targets.find((t) => t.key === prefs.pinned) ?? targets[0]
+    if (prefs.rotation === 'pin') {
+      // A pinned flight shows every time, or takes turns with the closest flight when that is on
+      const pinned = targets.find((t) => t.key === prefs.pinned) ?? targets[0]
+      targets = targets.filter((t) => t === pinned || t === NEARBY)
+    }
     const signature = JSON.stringify([prefs.rotation, ...targets.map((t) => t.key)])
     let state = this.cursors.get(user)
     if (!state || state.signature !== signature) {

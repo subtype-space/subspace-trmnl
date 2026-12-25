@@ -9,7 +9,8 @@ process.env.PUBLIC_BASE_URL ??= 'http://localhost'
 process.env.TRMNL_CLIENT_ID ??= 'test'
 process.env.TRMNL_CLIENT_SECRET ??= 'test'
 process.env.TRMNL_DB_PATH = dbPath
-const { initTrmnlDB, pruneStaleTokens, upsertFlightSettings, getFlightSettingsByUuid } = await import('../../src/utils/dbConnector.js')
+const { initTrmnlDB, pruneStaleTokens, upsertFlightSettings, getFlightSettingsByUuid } =
+  await import('../../src/utils/dbConnector.js')
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -66,5 +67,36 @@ describe('flight settings tail_numbers', () => {
     await upsertFlightSettings({ user_uuid: 'old-uuid', tail_numbers: 'N12345' })
 
     expect(await getFlightSettingsByUuid('old-uuid')).toMatchObject({ flight_numbers: 'UA804', tail_numbers: 'N12345' })
+  })
+})
+
+describe('closest-flight preferences', () => {
+  it('moves the v1.22.0 rotation option to its own setting and leaves other users alone', async () => {
+    const db = new Database(dbPath)
+    const insert = db.prepare('insert into trmnl_flight_settings (user_uuid, preferences, updated_at) values (?, ?, 1)')
+    const location = { lat: 38.95, lon: -77.46 }
+    insert.run('old-nearby', JSON.stringify({ metric: true, rotation: 'nearby', location }))
+    insert.run('old-pin', JSON.stringify({ rotation: 'pin', pinned: 'number:UA1' }))
+    insert.run('old-none', null)
+
+    initTrmnlDB()
+    initTrmnlDB()
+
+    expect((await getFlightSettingsByUuid('old-nearby'))?.preferences).toEqual({
+      metric: true,
+      location,
+      nearby: true,
+    })
+    expect((await getFlightSettingsByUuid('old-pin'))?.preferences).toEqual({ rotation: 'pin', pinned: 'number:UA1' })
+    expect((await getFlightSettingsByUuid('old-none'))?.preferences).toBeUndefined()
+  })
+
+  it('saves on and off, and keeps the setting on reinstall', async () => {
+    const read = async () => (await getFlightSettingsByUuid('toggle'))?.preferences
+    await upsertFlightSettings({ user_uuid: 'toggle', preferences: { nearby: true, location: { lat: 1, lon: 2 } } })
+    await upsertFlightSettings({ user_uuid: 'toggle', plugin_setting_id: 7 })
+    expect(await read()).toEqual({ nearby: true, location: { lat: 1, lon: 2 } })
+    await upsertFlightSettings({ user_uuid: 'toggle', preferences: { nearby: false } })
+    expect(await read()).toEqual({ nearby: false })
   })
 })

@@ -145,10 +145,10 @@ export type CacheTtls = {
 export type FlightPreferences = {
   metric?: boolean
   twelveHour?: boolean
-  rotation?: 'all' | 'active' | 'pin' | 'nearby'
+  nearby?: boolean // add the closest flight to `location` to the rotation
   location?: { lat: number; lon: number }
+  rotation?: 'all' | 'active' | 'pin'
   pinned?: string
-  order?: string[]
 }
 
 export type UsageEvent = 'hit' | 'negative' | 'miss' | 'failure' | 'uncertain' | 'request' | 'nearby'

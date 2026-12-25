@@ -39,36 +39,42 @@ function renderSettingsPage(opts: {
     : ''
 
   const prefs = opts.preferences ?? {}
-  const order = targetsFor(opts.flightNumbers, opts.tailNumbers, prefs.order).map((t) => t.key)
+  const keys = targetsFor(opts.flightNumbers, opts.tailNumbers).map((t) => t.key)
   const body = `
     <style>
       label.field-label { display:block; }
       .label-hint { font-size:11px; font-weight:400; color:var(--text-muted); text-transform:none; letter-spacing:0; }
-      select, .track button, #locate { color:var(--text); background:var(--input-bg); border:1px solid var(--border); border-radius:6px; padding:9px; font:inherit; }
+      select, #locate { color:var(--text); background:var(--input-bg); border:1px solid var(--border); border-radius:6px; padding:9px; font:inherit; }
       select { display:block; width:100%; margin:5px 0 12px; padding-right:34px; appearance:none; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%2364748b' stroke-width='2'%3E%3Cpath d='M1 1l5 5 5-5'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 12px center; }
-      .track { display:flex; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid var(--border); }
-      .track strong { flex:1; overflow-wrap:anywhere; }
-      .track button { min-width:36px; cursor:pointer; }
       #locate { flex-shrink:0; cursor:pointer; }
-      .track button:disabled { opacity:.4; }
+      #count { float:right; }
       #pills:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; list-style:none; }
       #pills li { display:flex; align-items:center; padding-left:10px; background:var(--bg); border:1px solid var(--border); border-radius:999px; font-weight:600; overflow-wrap:anywhere; }
       #pills .invalid, #pills .invalid button { color:#ef4444; }
       #pills .invalid { border-color:#ef4444; background:rgba(239,68,68,0.08); }
+      #pills .overhead { color:var(--text-muted); font-style:italic; font-weight:400; }
       #entry-error { white-space:pre-line; }
       #pills button { padding:4px 10px 4px 6px; font:inherit; font-size:16px; line-height:1; color:var(--text-muted); background:none; border:0; cursor:pointer; }
       #pills button:hover { color:var(--accent); }
+      .switch { display:flex; align-items:center; justify-content:space-between; gap:12px; cursor:pointer; }
+      .switch input { appearance:none; flex-shrink:0; width:40px; height:24px; padding:3px; border-radius:999px; background:var(--text-muted); cursor:pointer; transition:background 0.15s; }
+      .switch input::before { content:''; display:block; width:18px; height:18px; border-radius:50%; background:#fff; transition:transform 0.15s; }
+      .switch input:checked { background:var(--accent); }
+      .switch input:checked::before { transform:translateX(16px); }
+      .switch input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+      .location-label { display:block; margin-top:12px; }
       .location { display:flex; gap:8px; margin-top:5px; }
+      #priority-hint { margin:-6px 0 14px; }
       .choices { display:flex; gap:12px; }
       .choices label { flex:1; }
     </style>
-    <script defer src="/public/flight-settings.js?v=3"></script>
+    <script defer src="/public/flight-settings.js?v=5"></script>
     <form method="POST" action="/v1/trmnl/flights/manage">
       <input type="hidden" name="uuid" value="${safeUuid}"/>
       <input type="hidden" name="jwt" value="${safeJwt}"/>
 
       <div class="card">
-        <label class="field-label" for="entry">Flights <span class="label-hint">Flight or tail numbers</span></label>
+        <label class="field-label" for="entry">Flights <span class="label-hint">Flight or tail numbers</span> <span class="label-hint" id="count" aria-live="polite" data-limit="${MAX_TRACKED}"></span></label>
         <ul id="pills" hidden></ul>
         <input
           type="text"
@@ -86,41 +92,40 @@ function renderSettingsPage(opts: {
         ${successHtml}
       </div>
       <div class="card">
-        <div class="field-label">Rotation <span id="count" aria-live="polite" data-limit="${MAX_TRACKED}"></span></div>
-        <input type="hidden" name="order" value="${escapeHtml(order.join(','))}"/>
+        <div class="field-label">Closest flight overhead</div>
+        <label class="switch">
+          Add to rotation
+          <input type="checkbox" role="switch" name="nearby" value="1" ${prefs.nearby ? 'checked' : ''}/>
+        </label>
+        <label class="location-label" for="location">Location <span class="label-hint">Latitude, longitude</span></label>
+        <div class="location">
+          <input
+            type="text"
+            id="location" name="location"
+            value="${escapeHtml(opts.locationInput ?? (prefs.location ? `${prefs.location.lat}, ${prefs.location.lon}` : ''))}"
+            placeholder="38.95, -77.46"
+            pattern="\\s*-?\\d{1,2}(\\.\\d+)?\\s*,\\s*-?\\d{1,3}(\\.\\d+)?\\s*"
+            title="Latitude, longitude"
+            autocomplete="off"
+          />
+          <button type="button" id="locate">Use my location</button>
+        </div>
+        <p class="error" id="location-error" role="alert" ${opts.locationInput == null ? 'hidden' : ''}>Enter a valid latitude and longitude.</p>
+        <p class="hint">Rounded to about 1 km and sent to adsb.lol.</p>
+      </div>
+      <div class="card">
+        <div class="field-label">Display</div>
         <label>Show on refresh
           <select name="rotation">
             <option value="all">Rotate all</option>
             <option value="active" ${prefs.rotation === 'active' ? 'selected' : ''}>Prioritize active flights</option>
             <option value="pin" ${prefs.rotation === 'pin' ? 'selected' : ''}>Pin one flight</option>
-            <option value="nearby" ${prefs.rotation === 'nearby' ? 'selected' : ''}>Closest flight overhead</option>
           </select>
         </label>
         <label id="pin">Pinned flight
-          <select name="pinned">${order.map((key) => `<option value="${escapeHtml(key)}" ${prefs.pinned === key ? 'selected' : ''}>${escapeHtml(key.split(':')[1])}</option>`).join('')}</select>
+          <select name="pinned">${keys.map((key) => `<option value="${escapeHtml(key)}" ${prefs.pinned === key ? 'selected' : ''}>${escapeHtml(key.split(':')[1])}</option>`).join('')}</select>
         </label>
-        <div id="nearby" hidden>
-          <label for="location">Location <span class="label-hint">Latitude, longitude</span></label>
-          <div class="location">
-            <input
-              type="text"
-              id="location" name="location"
-              value="${escapeHtml(opts.locationInput ?? (prefs.location ? `${prefs.location.lat}, ${prefs.location.lon}` : ''))}"
-              placeholder="38.95, -77.46"
-              pattern="\\s*-?\\d{1,2}(\\.\\d+)?\\s*,\\s*-?\\d{1,3}(\\.\\d+)?\\s*"
-              title="Latitude, longitude"
-              autocomplete="off"
-            />
-            <button type="button" id="locate">Use my location</button>
-          </div>
-          <p class="error" id="location-error" role="alert" ${opts.locationInput == null ? 'hidden' : ''}>Enter a valid latitude and longitude.</p>
-          <p class="hint">Rounded to about 1 km and sent to adsb.lol.</p>
-        </div>
-        <div id="tracks"></div>
         <p class="hint" id="priority-hint" hidden>Active flights have priority and may display more often.</p>
-      </div>
-      <div class="card">
-        <div class="field-label">Display</div>
         <div class="choices">
           <label>Units<select name="units"><option value="imperial">Feet and mph</option><option value="metric" ${prefs.metric ? 'selected' : ''}>Meters and km/h</option></select></label>
           <label>Airport time<select name="clock"><option value="24">24-hour</option><option value="12" ${prefs.twelveHour ? 'selected' : ''}>12-hour</option></select></label>
@@ -187,24 +192,16 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
 
   const settings = await getFlightSettingsByUuid(uuid)
 
-  const order = typeof req.body.order === 'string' ? req.body.order.split(',') : []
-  const keys = targetsFor(rawFlights, rawTails, order).map((t) => t.key)
-  const nearby = req.body.rotation === 'nearby'
+  const nearby = req.body.nearby === '1'
   const location = parseLocation(req.body.location)
+  const keys = targetsFor(rawFlights, rawTails).map((t) => t.key)
   const preferences: FlightPreferences = {
     metric: req.body.units === 'metric',
     twelveHour: req.body.clock === '12',
-    rotation: nearby
-      ? 'nearby'
-      : req.body.rotation === 'active'
-        ? 'active'
-        : req.body.rotation === 'pin' && keys.length
-          ? 'pin'
-          : 'all',
-    // The field is only sent in closest-flight mode, so keep the saved location in the others
-    location: location ?? settings?.preferences?.location,
+    rotation: req.body.rotation === 'active' ? 'active' : req.body.rotation === 'pin' && keys.length ? 'pin' : 'all',
     pinned: keys.includes(req.body.pinned) ? req.body.pinned : keys[0],
-    order: keys,
+    nearby,
+    location: location ?? undefined,
   }
 
   const invalid = [...flights.filter((f) => !FLIGHT_PATTERN.test(f)), ...tails.filter((t) => !TAIL_PATTERN.test(t))]
@@ -213,7 +210,7 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
     : flights.length + tails.length > MAX_TRACKED
       ? `Maximum ${MAX_TRACKED}.`
       : null
-  const badLocation = nearby && !location
+  const badLocation = !location && (nearby || !!req.body.location?.trim?.())
   if (error || badLocation) {
     res
       .status(400)
