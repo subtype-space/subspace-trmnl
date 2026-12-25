@@ -158,18 +158,18 @@ it('spaces distinct direct calls and counts uncertain results', async () => {
   expect(fetchMock).toHaveBeenCalledTimes(2)
   expect(record).toHaveBeenCalledWith('uncertain')
 })
-it('orders and deduplicates mixed targets, honors pins and revisits other flights', () => {
-  const list = targetsFor('UA 1,ua1,DL2', 'N12', ['reg:N12'])
+it('deduplicates targets, gives active flights two turns and honors pins', () => {
+  const list = targetsFor('UA 1,ua1,DL2', 'N12')
   const r = new Rotation()
   const pick = () => r.pick('u', list, { rotation: 'active' }, (key) => key === 'number:UA1').id
-  expect(Array.from({ length: 6 }, pick)).toEqual(['UA1', 'N12', 'DL2', 'UA1', 'UA1', 'N12'])
+  expect(Array.from({ length: 6 }, pick)).toEqual(['UA1', 'DL2', 'N12', 'UA1', 'UA1', 'DL2'])
   expect(r.pick('u', list, { rotation: 'pin', pinned: 'number:DL2' }, () => false).id).toBe('DL2')
   vi.advanceTimersByTime(86400001)
   r.prune()
   expect(pick()).toBe('UA1')
 })
 
-it('rotates all targets in saved order by default and resets after edits', () => {
+it('rotates evenly by default and resets after edits', () => {
   const list = targetsFor('UA1,DL2', 'N12')
   const r = new Rotation()
   const pick = () => r.pick('u', list, {}, () => true).id

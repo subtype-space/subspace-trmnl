@@ -237,7 +237,7 @@ export class AeroClient {
     return rank(flight) <= 2 + this.ttl.nearDepartureWindowMs / HOUR
   }
 
-  // `canFetch` is asked only when the cache can't answer. If it refuses, the last known data or null is returned.
+  // `canFetch` is asked only when the cache can't answer. If it refuses, this returns the last known data or throws.
   async getFlightCached(
     searchBy: SearchBy,
     flightNumber: string,
@@ -253,7 +253,10 @@ export class AeroClient {
     const existing = this.inflight.get(key)
     if (existing) return existing
 
-    if (!canFetch()) return { data: cached && this.usable(cached) ? cached.data : null, stale: true }
+    if (!canFetch()) {
+      if (cached?.data && this.usable(cached)) return { data: cached.data, stale: true }
+      throw new Error(`Lookup limit reached for ${searchBy} lookups`)
+    }
 
     this.record('miss')
     const promise = this.getFlight(searchBy, flightNumber, plane)

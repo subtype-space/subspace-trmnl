@@ -75,6 +75,12 @@ export function initTrmnlDB() {
   const flightCols = db.prepare('pragma table_info(trmnl_flight_settings)').all() as { name: string }[]
   if (!flightCols.some(c => c.name === 'preferences')) db.exec('alter table trmnl_flight_settings add column preferences text')
   if (!flightCols.some((c) => c.name === 'tail_numbers')) db.exec('alter table trmnl_flight_settings add column tail_numbers text')
+  // v1.22.0 stored closest-flight mode as a rotation option. It is now its own setting.
+  db.exec(`
+    update trmnl_flight_settings
+    set preferences = json_set(json_remove(preferences, '$.rotation'), '$.nearby', json('true'))
+    where preferences like '%"rotation":"nearby"%'
+  `)
 }
 
 // Everything below here is beyond me - like I know what's going on, but the syntax...

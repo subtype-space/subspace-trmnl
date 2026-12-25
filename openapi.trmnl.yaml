@@ -135,24 +135,25 @@ components:
         tailNumbers:
           type: string
           description: Comma-separated aircraft registrations
-        rotation:
+        nearby:
           type: string
-          enum: [all, active, pin, nearby]
+          enum: ['1']
+          description: Present when the closest flight overhead is part of the rotation.
         location:
           type: string
-          description: Latitude and longitude, e.g. "38.95, -77.46". Required when rotation is nearby. Rounded to two decimals.
-        pinned:
-          type: string
-          description: Selected target key, e.g. "number:UA804" or "reg:N12345"
-        order:
-          type: string
-          description: Comma-separated target keys in display order
+          description: Latitude and longitude, e.g. "38.95, -77.46". Required with nearby. Rounded to two decimals.
         units:
           type: string
           enum: [imperial, metric]
         clock:
           type: string
           enum: ['12', '24']
+        rotation:
+          type: string
+          enum: [all, active, pin]
+        pinned:
+          type: string
+          description: Target key shown when rotation is "pin", e.g. "number:UA804" or "reg:N12345".
 
     RailPredictionResponse:
       type: object

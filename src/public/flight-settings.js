@@ -1,14 +1,17 @@
 {
   const form = document.querySelector('form')
-  const { entry, flightNumbers, tailNumbers, rotation, pinned, order, location } = form.elements
+  const { entry, flightNumbers, tailNumbers, rotation, pinned, nearby, location } = form.elements
   const count = document.querySelector('#count')
   const pills = document.querySelector('#pills')
-  const tracks = document.querySelector('#tracks')
   const error = document.querySelector('#entry-error')
   const locationError = document.querySelector('#location-error')
   const limit = Number(count.dataset.limit)
-  let entries = order.value.split(',').filter(Boolean)
-
+  const keysOf = (input, type) =>
+    input.value
+      .split(',')
+      .filter(Boolean)
+      .map((id) => type + id)
+  let entries = [...keysOf(flightNumbers, 'number:'), ...keysOf(tailNumbers, 'reg:')]
   const idOf = (key) => key.slice(key.indexOf(':') + 1)
 
   // Some US, Japanese and Korean tails also look like flight numbers (N12345 = "N1 2345"). Treat those as tails:
@@ -59,30 +62,30 @@
   }
 
   function redraw() {
-    const n = entries.length
     const ids = (type) =>
       entries
         .filter((key) => key.startsWith(type))
         .map(idOf)
         .join(',')
-    order.value = entries.join(',')
     flightNumbers.value = ids('number:')
     tailNumbers.value = ids('reg:')
-    count.textContent = n + ' / ' + limit
+    // The closest flight takes a turn too, on top of the saved flight limit
+    const extra = nearby.checked ? 1 : 0
+    count.textContent = entries.length + extra + ' / ' + (limit + extra)
+    location.required = nearby.checked
 
     const selected = pinned.value
     pinned.replaceChildren(...entries.map((key) => new Option(idOf(key), key, false, key === selected)))
-    document.querySelector('#pin').hidden = rotation.value !== 'pin' || !n
+    document.querySelector('#pin').hidden = rotation.value !== 'pin' || !entries.length
     document.querySelector('#priority-hint').hidden = rotation.value !== 'active'
 
-    const pill = (id, isInvalid) => {
+    const pill = (id, type, remove) => {
       const el = document.createElement('li')
-      el.classList.toggle('invalid', isInvalid)
+      el.className = type
       el.append(
         id,
         button('×', 'Remove ' + id, () => {
-          entries = entries.filter((key) => idOf(key) !== id)
-          invalid = invalid.filter((other) => other !== id)
+          remove()
           showErrors()
           redraw()
           entry.focus()
@@ -90,35 +93,11 @@
       )
       return el
     }
-    // A disabled field isn't validated or sent, so a half-typed location can't block saving in other modes.
-    const nearby = rotation.value === 'nearby'
-    document.querySelector('#nearby').hidden = !nearby
-    location.disabled = !nearby
-    location.required = nearby
-
-    pills.hidden = !n && !invalid.length
-    pills.replaceChildren(...entries.map((key) => pill(idOf(key), false)), ...invalid.map((id) => pill(id, true)))
-
-    // Order only matters with something to reorder.
-    tracks.replaceChildren(
-      ...(n < 2 || nearby ? [] : entries).map((key, i) => {
-        const row = document.createElement('div')
-        row.className = 'track'
-        const label = document.createElement('strong')
-        label.textContent = idOf(key)
-        const move = (by) => () => {
-          entries.splice(i, 1)
-          entries.splice(i + by, 0, key)
-          redraw()
-          tracks.children[i + by].querySelector('button:enabled').focus()
-        }
-        const up = button('↑', 'Move up ' + idOf(key), move(-1))
-        const down = button('↓', 'Move down ' + idOf(key), move(1))
-        up.disabled = !i
-        down.disabled = i === n - 1
-        row.append(label, up, down)
-        return row
-      })
+    pills.hidden = !entries.length && !invalid.length && !extra
+    pills.replaceChildren(
+      ...entries.map((key) => pill(idOf(key), '', () => (entries = entries.filter((other) => other !== key)))),
+      ...invalid.map((id) => pill(id, 'invalid', () => (invalid = invalid.filter((other) => other !== id)))),
+      ...(extra ? [pill('Flights Overhead', 'overhead', () => (nearby.checked = false))] : [])
     )
   }
 
@@ -151,6 +130,7 @@
       () => show('Location unavailable. Enter it above.')
     )
   })
+  nearby.addEventListener('change', redraw)
   rotation.addEventListener('input', redraw)
   redraw()
 }
