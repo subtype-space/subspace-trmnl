@@ -145,6 +145,27 @@ export const scenarios: Scenario[] = [
       minsRemaining: 427,
     },
   },
+  { title: 'Closest flight', flight: { ...baseFlight, nearby: '3 mi NW · Seen 16:32' } },
+  {
+    title: 'Closest flight, no route found',
+    flight: {
+      ...baseFlight,
+      flightIata: 'N123AB',
+      airlineIata: '',
+      airlineIcao: '',
+      depAirport: '',
+      arrAirport: '',
+      status: 'In Flight',
+      altitudeFt: '4,500',
+      speedMph: '140',
+      aircraftModel: 'C172',
+      delayMin: null,
+      minsRemaining: null,
+      progressPct: null,
+      byTail: true,
+      nearby: '<1 mi S · Seen 4:32 PM',
+    },
+  },
 ]
 
 // Derive the on-time verdict the same way the app does, so the preview stays honest.

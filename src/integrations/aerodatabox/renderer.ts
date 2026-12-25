@@ -273,7 +273,7 @@ export function renderMarkup(
 
 <div class="title_bar">
   <span class="title">Flight Tracker</span>
-  <span class="instance">${escapeHtml(lastUpdated)}</span>
+  <span class="instance">${escapeHtml(flight.nearby ?? lastUpdated)}</span>
 </div>
 `.trim()
 }
@@ -286,6 +286,11 @@ function airportTime(f: FlightDisplayData, arrival: boolean, prefix: 'arc' | 'ro
     `<span class="${prefix}-time">${clock}${offset}</span>` +
     (zone ? `<span class="airport-zone">${escapeHtml(zone)}</span>` : '')
   )
+}
+
+// Closest-flight mode can have an aircraft with no known flight behind it.
+function hasRoute(f: FlightDisplayData): boolean {
+  return !f.nearby || !!(f.depAirport || f.arrAirport)
 }
 
 function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: string): string {
@@ -301,17 +306,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
   const telemetryHtml = telemetry.length ? `<span class="info-telemetry">${telemetrySpans(telemetry)}</span>` : ''
   const showInfo = primaryHtml !== '' || telemetryHtml !== ''
 
-  return `
-  <div class="flight-card">
-    <div class="flight-top${f.airlineIcao ? '' : ' flight-top--no-logo'}">
-      ${logoHtml(f, baseUrl, assetVersion)}
-      <div class="flight-meta">
-        ${airlineName ? `<span class="airline-name">${escapeHtml(airlineName)}</span>` : ''}
-        <span class="flight-number">${escapeHtml(flightCode)}</span>
-        <span class="flight-status">${escapeHtml(f.status)}${f.delayString ? ` <span class="flight-adherence">· ${escapeHtml(f.delayString)}</span>` : ''}</span>
-        ${f.aircraftModel === '--' ? '' : `<span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>`}
-      </div>
-    </div>
+  const arcHtml = `
     <div class="flight-arc-wrap">
       <div class="arc-end">
         <span class="arc-code">${escapeHtml(f.depAirport || '---')}</span>
@@ -324,7 +319,20 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
         ${airportTime(f, true, 'arc')}
         ${deviationHtml(deviation(f.delayMin, f.schedEta), 'stacked', 'arc')}
       </div>
+    </div>`
+
+  return `
+  <div class="flight-card">
+    <div class="flight-top${f.airlineIcao ? '' : ' flight-top--no-logo'}">
+      ${logoHtml(f, baseUrl, assetVersion)}
+      <div class="flight-meta">
+        ${airlineName ? `<span class="airline-name">${escapeHtml(airlineName)}</span>` : ''}
+        <span class="flight-number">${escapeHtml(flightCode)}</span>
+        <span class="flight-status">${escapeHtml(f.status)}${f.delayString ? ` <span class="flight-adherence">· ${escapeHtml(f.delayString)}</span>` : ''}</span>
+        ${f.aircraftModel === '--' ? '' : `<span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>`}
+      </div>
     </div>
+    ${hasRoute(f) ? arcHtml : ''}
     ${showInfo ? `<div class="flight-info">${primaryHtml}${telemetryHtml}</div>` : ''}
   </div>`
 }
@@ -348,7 +356,9 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
   const depDev = deviationHtml(deviation(f.depDelayMin, f.schedDep), 'terse', 'route')
   const arrDev = deviationHtml(deviation(f.delayMin, f.schedEta), 'terse', 'route')
   const estimate = f.estimatedProgress && showProgressPct(f) ? `<span class="route-estimate">Est. ${f.progressPct}%</span>` : ''
-  const routeHtml = `
+  const routeHtml = !hasRoute(f)
+    ? ''
+    : `
     <div class="flight-route">
       <span class="route-end"><span class="route-code">${escapeHtml(f.depAirport || '---')}</span>${airportTime(f, false, 'route')}${depDev}</span>
       <span class="${leftLineClass}" style="flex: ${leftFlex};"></span>

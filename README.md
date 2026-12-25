@@ -45,6 +45,8 @@ These are required if you are running TRMNL plugins (metro or flight tracker).
 | `AERODATABOX_API_KEY` | For flight plugin | AeroDataBox API key for the selected provider (live flight status data) |
 | `AERODATABOX_PROVIDER` | No | AeroDataBox gateway: `apimarket` (default), `rapidapi`, or `direct` |
 | `AERODATABOX_MONTHLY_UNITS` | No | Server log warning threshold (40,000 for direct, 50,000 otherwise) |
+| `AERODATABOX_NEARBY_DAILY_UNITS` | No | Daily unit cap for closest-flight lookups, reset at 00:00 UTC (default: `700`) |
+| `ADSBLOL_API_KEY` | No | adsb.lol API key for closest-flight mode. Without a key, a lower daily quota applies |
 | `AERODATABOX_ACTIVE_TTL_MIN` | No | Cache TTL in minutes for active flights (default: `30`) |
 | `AERODATABOX_SETTLED_TTL_MIN` | No | Cache TTL in minutes for arrived, canceled, or diverted flights (default: `240`) |
 | `AERODATABOX_NOT_FOUND_TTL_MIN` | No | Cache TTL in minutes for flight numbers with no result (default: `55`) |
@@ -59,11 +61,13 @@ Track up to 20 unique flight numbers and registrations combined. Settings suppor
 
 Active rotation gives cached active, boarding or soon-departing flights twice the weight of other entries. A refresh looks up at most one target. Airport clocks use local dates, with a signed day offset for arrivals. Gate, terminal and baggage details depend on provider coverage. If a refresh fails, the display can show labeled last known data for up to an hour after cache expiry.
 
+Closest flight mode shows the nearest airborne plane within 25 nautical miles of a saved location. adsb.lol supplies the position and AeroDataBox supplies the flight details by callsign. If there is no match, or the daily cap is reached, the display shows the aircraft without a route. If adsb.lol is unavailable, the display rotates through the saved flights. Locations are rounded to two decimals (about 1 km). adsb.lol data is licensed under [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
+
 ### Operations
 
 `GET /health/ready` checks SQLite, the public URL and completeness of enabled flight credentials. It returns 503 on failure and makes no upstream requests. The existing `/health` reports the version.
 
-SQLite stores aggregate daily counts by provider in `flight_usage`. Events include request, hit, negative, miss, failure and uncertain. Estimate daily units with this query.
+SQLite stores aggregate daily counts by provider in `flight_usage`. Events include request, hit, negative, miss, failure, uncertain and nearby. A nearby event marks a request made for closest flight mode. Estimate daily units with this query.
 
 ```sql
 SELECT day, provider, 2 * count AS estimated_units

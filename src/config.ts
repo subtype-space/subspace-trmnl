@@ -23,6 +23,14 @@ function minutes(name: string, fallback: number): number {
   return v * 60 * 1000
 }
 
+function units(name: string, fallback: number): number {
+  const raw = process.env[name]
+  if (raw === undefined || raw.trim() === '') return fallback
+  const v = Number(raw)
+  if (!Number.isFinite(v) || v < 0) throw new Error(`[ENV ] Invalid ${name}: expected zero or more units, got "${raw}"`)
+  return v
+}
+
 export const version = appVersion
 
 export const config = {
@@ -53,9 +61,15 @@ export const config = {
     wmata: {
         apiKey:         process.env.WMATA_PRIMARY_KEY ?? '',
     },
+    // Finds the closest plane for the flight tracker. Works without a key at a lower daily quota.
+    adsblol: {
+        apiKey:         process.env.ADSBLOL_API_KEY ?? '',
+    },
     aerodatabox: {
         apiKey:         process.env.AERODATABOX_API_KEY ?? '',
         monthlyUnits: Number(process.env.AERODATABOX_MONTHLY_UNITS) || (process.env.AERODATABOX_PROVIDER === 'direct' ? 40000 : 50000),
+        // Daily cap on closest-flight lookups, so they can't use up the quota for tracked flights
+        nearbyDailyUnits: units('AERODATABOX_NEARBY_DAILY_UNITS', 700),
         provider:       (process.env.AERODATABOX_PROVIDER ?? 'apimarket') as Provider,
         ttl: {
             // TRMNL refresh is capped at 30 min, so devices see ~2 renders per cached fetch — time-based fields (countdowns,

@@ -335,6 +335,14 @@ export function checkDatabase() {
   getDb().prepare('select preferences from trmnl_flight_settings limit 1').get()
 }
 
+// Closest-flight lookups sent today (UTC)
+export function nearbyLookupsToday(): number {
+  return getDb()
+    .prepare("select coalesce(sum(count), 0) from flight_usage where day = ? and event = 'nearby'")
+    .pluck()
+    .get(new Date().toISOString().slice(0, 10)) as number
+}
+
 let warnedMonth = ''
 export function recordFlightUsage(event: UsageEvent) {
   const { provider, monthlyUnits } = config.aerodatabox
