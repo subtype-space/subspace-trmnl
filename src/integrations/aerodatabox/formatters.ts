@@ -59,7 +59,7 @@ function planeTransform(scale: number): string {
 
 // Plane path centered on the origin and pointing east (+x), ready to drop inside the arc's
 // translate+rotate group. `scale` matches the 24-unit icon to the arc's coordinate space.
-export function planeArcPath(scale: number): string {
+function planeArcPath(scale: number): string {
   return `<path d="${PLANE_PATH}" transform="${planeTransform(scale)}" fill="black" />`
 }
 

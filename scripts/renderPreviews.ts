@@ -19,7 +19,7 @@ const plugins = [
     title: 'Flight tracker',
     scenarios: flightScenarios.map((sc) => ({
       scenarioTitle: sc.title,
-      render: (variant: MarkupVariant) => renderFlight(sc.flight, variant, 0, baseUrl),
+      render: (variant: MarkupVariant) => renderFlight(sc.flight, variant, baseUrl),
     })),
   },
   {

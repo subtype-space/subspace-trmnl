@@ -128,7 +128,6 @@ function formatFlightCode(f: FlightDisplayData): { airlineName: string; flightCo
  *
  * @param flight Metadata of the flight to display, or null to render the empty state
  * @param variant Dynamically set font size and etc. based on variant
- * @param _utcOffset Based on user, set and apply utc offset to show relevant time zones
  * @param baseUrl The URL that hosts the public static images for flight corporation logos
  * @param assetVersion When set, appended as a `?v=` query param on logo URLs to bust the static asset cache
  * @param emptyMessage Text shown when flight is null. Defaults to the "go configure" prompt -
@@ -138,7 +137,6 @@ function formatFlightCode(f: FlightDisplayData): { airlineName: string; flightCo
 export function renderMarkup(
   flight: FlightDisplayData | null,
   variant: MarkupVariant,
-  _utcOffset: number,
   baseUrl: string,
   assetVersion?: string,
   emptyMessage?: string

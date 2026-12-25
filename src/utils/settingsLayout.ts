@@ -193,8 +193,6 @@ export const SETTINGS_CSS = `
   }
 
   .back-link:hover { text-decoration: underline; }
-
-  .section-gap { margin-top: 8px; }
 `
 
 export function wrapSettingsPage(title: string, body: string, script?: string): string {
