@@ -1,10 +1,11 @@
 {
   const form = document.querySelector('form')
-  const { entry, flightNumbers, tailNumbers, rotation, pinned, order } = form.elements
+  const { entry, flightNumbers, tailNumbers, rotation, pinned, order, location } = form.elements
   const count = document.querySelector('#count')
   const pills = document.querySelector('#pills')
   const tracks = document.querySelector('#tracks')
   const error = document.querySelector('#entry-error')
+  const locationError = document.querySelector('#location-error')
   const limit = Number(count.dataset.limit)
   let entries = order.value.split(',').filter(Boolean)
 
@@ -89,12 +90,18 @@
       )
       return el
     }
+    // A disabled field isn't validated or sent, so a half-typed location can't block saving in other modes.
+    const nearby = rotation.value === 'nearby'
+    document.querySelector('#nearby').hidden = !nearby
+    location.disabled = !nearby
+    location.required = nearby
+
     pills.hidden = !n && !invalid.length
     pills.replaceChildren(...entries.map((key) => pill(idOf(key), false)), ...invalid.map((id) => pill(id, true)))
 
     // Order only matters with something to reorder.
     tracks.replaceChildren(
-      ...(n < 2 ? [] : entries).map((key, i) => {
+      ...(n < 2 || nearby ? [] : entries).map((key, i) => {
         const row = document.createElement('div')
         row.className = 'track'
         const label = document.createElement('strong')
@@ -130,6 +137,19 @@
     if (commit()) return
     e.preventDefault()
     entry.focus()
+  })
+  document.querySelector('#locate').addEventListener('click', () => {
+    const show = (message) => {
+      locationError.textContent = message
+      locationError.hidden = !message
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        location.value = coords.latitude.toFixed(2) + ', ' + coords.longitude.toFixed(2)
+        show('')
+      },
+      () => show('Location unavailable. Enter it above.')
+    )
   })
   rotation.addEventListener('input', redraw)
   redraw()

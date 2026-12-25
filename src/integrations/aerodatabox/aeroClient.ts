@@ -1,4 +1,5 @@
 import type { AeroFlightContract } from '../../types/aerodatabox/types.js'
+import type { Plane } from '../adsblol/adsbClient.js'
 import { logger } from '../../utils/logger.js'
 import { getDepartureUtcMs, getArrivalUtcMs, hasRecentAirbornePosition } from './statusMapper.js'
 import type { Provider, CacheEntry, CacheTtls, SearchBy, UsageEvent } from '../../types/aerodatabox/types.js'
@@ -41,6 +42,34 @@ function rank(flight: AeroFlightContract, now = Date.now()) {
     if (dep != null && dep > now) return 2 + (dep - now) / HOUR
   }
   return Infinity
+}
+
+// Degrees between the plane's heading and the direction of the flight's destination
+function offCourse(flight: AeroFlightContract, plane: Plane) {
+  const to = flight.arrival.airport.location
+  if (!to || plane.track == null) return 180
+  const rad = Math.PI / 180
+  const dLon = (to.lon - plane.lon) * rad
+  const y = Math.sin(dLon) * Math.cos(to.lat * rad)
+  const x =
+    Math.cos(plane.lat * rad) * Math.sin(to.lat * rad) - Math.sin(plane.lat * rad) * Math.cos(to.lat * rad) * Math.cos(dLon)
+  const diff = Math.abs(Math.atan2(y, x) / rad - plane.track) % 360
+  return Math.min(diff, 360 - diff)
+}
+
+// A callsign can return earlier legs, the return leg and codeshares. Find the one this plane is flying.
+// The tail is a preference, not a requirement: the provider sometimes lists a different aircraft.
+function pickForPlane(flights: AeroFlightContract[], plane: Plane) {
+  const tail = (reg?: string) => reg?.replace(/-/g, '')
+  const score = (f: AeroFlightContract) => [
+    plane.reg && tail(f.aircraft?.reg) === tail(plane.reg) ? 0 : 1,
+    Math.min(rank(f), 1e6),
+    f.codeshareStatus === 'IsCodeshared' ? 1 : 0,
+    offCourse(f, plane),
+  ]
+  return flights
+    .map((flight) => ({ flight, score: score(flight) }))
+    .sort((a, b) => a.score.map((v, i) => v - b.score[i]).find((d) => d !== 0) ?? 0)[0].flight
 }
 
 export class AeroClient {
@@ -131,21 +160,23 @@ export class AeroClient {
 
   /**
    * Flight lookup method using API
-   * @param searchBy 'number' for a flight number, 'reg' for a tail number
-   * @param flightNumber The flight or tail number to perform an API call for a search
+   * @param searchBy 'number' for a flight number, 'reg' for a tail number, 'callsign' for an ATC callsign
+   * @param flightNumber The flight number, tail number or callsign to perform an API call for a search
+   * @param plane The observed aircraft, used to choose between flights that share a callsign
    * @returns An AeroFlightContract object, an error if a search failed, or null if no flight was found
    *
    * Note: This function is not cached, and will always perform an API call. Use getFlightCached() for caching.
    *
    * @throws {Error} If the API call fails or returns an error response
    */
-  async getFlight(searchBy: SearchBy, flightNumber: string): Promise<AeroFlightContract | null> {
+  async getFlight(searchBy: SearchBy, flightNumber: string, plane?: Plane): Promise<AeroFlightContract | null> {
     const url = `${this.provider.baseUrl}/flights/${searchBy}/${encodeURIComponent(flightNumber)}?withLocation=true`
 
     return this.enqueue(async () => {
       logger.debug(`[AERO] GET ${url}`)
 
       this.record('request')
+      if (plane) this.record('nearby')
       let res: Response
       try {
         res = await fetch(url, {
@@ -170,7 +201,7 @@ export class AeroClient {
       const flights = (await res.json()) as AeroFlightContract[]
       if (!Array.isArray(flights) || flights.length === 0) return null
 
-      const best = this.pickBestFlight(flights)
+      const best = plane ? pickForPlane(flights, plane) : this.pickBestFlight(flights)
       // Trying to debug code-share flight numbers since AeroDataBox isn't returning
       // Determining percentage of userbase that is seeing this error
       if (best?.status === 'CanceledUncertain') {
@@ -206,7 +237,13 @@ export class AeroClient {
     return rank(flight) <= 2 + this.ttl.nearDepartureWindowMs / HOUR
   }
 
-  async getFlightCached(searchBy: SearchBy, flightNumber: string): Promise<Lookup> {
+  // `canFetch` is asked only when the cache can't answer. If it refuses, the last known data or null is returned.
+  async getFlightCached(
+    searchBy: SearchBy,
+    flightNumber: string,
+    plane?: Plane,
+    canFetch: () => boolean = () => true
+  ): Promise<Lookup> {
     const key = `${searchBy}:${flightNumber}`
     const cached = this.cache.get(key)
     if (cached && Date.now() < this.expiresAt(cached)) {
@@ -216,8 +253,10 @@ export class AeroClient {
     const existing = this.inflight.get(key)
     if (existing) return existing
 
+    if (!canFetch()) return { data: cached && this.usable(cached) ? cached.data : null, stale: true }
+
     this.record('miss')
-    const promise = this.getFlight(searchBy, flightNumber)
+    const promise = this.getFlight(searchBy, flightNumber, plane)
       .then((data) => {
         const at = Date.now()
         this.cache.set(key, { data, at, expiresAt: at + this.getTtl(data) })

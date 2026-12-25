@@ -127,11 +127,12 @@ export type FlightDisplayData = {
   awaitingDeparture?: boolean
   trackedTail?: string
   byTail?: boolean // looked up by aircraft registration; labels the header "Aircraft" when there's no airline
+  nearby?: string // distance, direction and time seen; set in closest-flight mode
   notFound?: boolean // AeroDataBox answered with no flight; renders a compact card instead of an empty route
 }
 
 export type Provider = 'apimarket' | 'rapidapi' | 'direct'
-export type SearchBy = 'number' | 'reg'
+export type SearchBy = 'number' | 'reg' | 'callsign'
 
 export type CacheTtls = {
   activeMs: number
@@ -144,9 +145,10 @@ export type CacheTtls = {
 export type FlightPreferences = {
   metric?: boolean
   twelveHour?: boolean
-  rotation?: 'all' | 'active' | 'pin'
+  rotation?: 'all' | 'active' | 'pin' | 'nearby'
+  location?: { lat: number; lon: number }
   pinned?: string
   order?: string[]
 }
 
-export type UsageEvent = 'hit' | 'negative' | 'miss' | 'failure' | 'uncertain' | 'request'
+export type UsageEvent = 'hit' | 'negative' | 'miss' | 'failure' | 'uncertain' | 'request' | 'nearby'

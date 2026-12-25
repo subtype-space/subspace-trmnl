@@ -1,8 +1,10 @@
 import { RequestHandler } from 'express'
 import { config } from '../../../config.js'
-import type { FlightDisplayData } from '../../../types/aerodatabox/types.js'
+import type { FlightDisplayData, FlightPreferences } from '../../../types/aerodatabox/types.js'
 import { logger } from '../../../utils/logger.js'
-import { getFlightSettingsByUuid, recordFlightUsage } from '../../../utils/dbConnector.js'
+import { getFlightSettingsByUuid, nearbyLookupsToday, recordFlightUsage } from '../../../utils/dbConnector.js'
+import { parseTrmnlMeta } from '../../../utils/trmnlMeta.js'
+import { AdsbClient, isTailCallsign, nearbyLabel, withPlane } from '../../../integrations/adsblol/adsbClient.js'
 import { AeroClient } from '../../../integrations/aerodatabox/aeroClient.js'
 import { buildFlightDisplayData } from '../../../integrations/aerodatabox/statusMapper.js'
 import { renderMarkup } from '../../../integrations/aerodatabox/renderer.js'
@@ -11,10 +13,12 @@ import { MAX_TRACKED, Rotation, targetsFor } from '../../../integrations/aerodat
 const aeroClient = config.aerodatabox.apiKey
   ? new AeroClient(config.aerodatabox.apiKey, config.aerodatabox.provider, config.aerodatabox.ttl, recordFlightUsage)
   : null
+const adsbClient = new AdsbClient(config.adsblol.apiKey)
 const rotation = new Rotation()
 setInterval(() => {
   rotation.prune()
   aeroClient?.prune()
+  adsbClient.prune()
 }, 3600000).unref()
 
 // used for rendering the fallback state, or nothing configured, or unknown flight
@@ -42,6 +46,34 @@ function emptyFlightDisplay(flightNumber: string, airlineCode: string, status: s
     progressPct: null,
     lastUpdated: '--',
   }
+}
+
+// Closest airborne plane to the saved location, or null when there is none.
+// adsb.lol finds the plane and AeroDataBox identifies the flight. If that fails, show what adsb.lol knows.
+async function nearbyFlight(
+  client: AeroClient,
+  { lat, lon }: NonNullable<FlightPreferences['location']>,
+  prefs: FlightPreferences,
+  timeZone?: string
+): Promise<FlightDisplayData | null> {
+  const plane = await adsbClient.closest(lat, lon)
+  if (!plane) return null
+  const isTail = isTailCallsign(plane)
+  let flight = null
+  if (!isTail) {
+    // Each lookup costs 2 units
+    const canFetch = () => (nearbyLookupsToday() + 1) * 2 <= config.aerodatabox.nearbyDailyUnits
+    try {
+      flight = (await client.getFlightCached('callsign', plane.callsign, plane, canFetch)).data
+    } catch (e) {
+      logger.warn(`[AERO] No details for ${plane.callsign}`, String(e))
+    }
+  }
+  const data = buildFlightDisplayData(withPlane(flight, plane), prefs)
+  // Below 10,000 ft the mapper needs a route to tell climbing from descending
+  if (!flight && data.status === 'Climbing') data.status = 'In Flight'
+  // Altitude and speed matter more than a gate for a plane overhead
+  return { ...data, airportInfo: [], byTail: isTail, nearby: nearbyLabel(plane, prefs, timeZone) }
 }
 
 export const flightMarkupController: RequestHandler = async (req, res) => {
@@ -90,6 +122,26 @@ export const flightMarkupController: RequestHandler = async (req, res) => {
       markup_quadrant: render('quadrant'),
       shared: '',
     })
+  }
+
+  if (prefs.rotation === 'nearby') {
+    if (!prefs.location) {
+      send(null, 'Set a location in settings')
+      return
+    }
+    try {
+      const timeZone = parseTrmnlMeta(trmnlRaw)?.user?.time_zone_iana
+      send(await nearbyFlight(aeroClient, prefs.location, prefs, timeZone), 'No flights overhead')
+      logger.info(`[AERO] Served closest flight to user ${userUuid}`)
+      return
+    } catch (e) {
+      logger.warn('[ADSB] Closest flight lookup failed', String(e))
+      if (!targets.length) {
+        send(null, 'Temporarily unavailable - try again shortly')
+        return
+      }
+      // Otherwise fall through and rotate the saved flights
+    }
   }
 
   if (!targets.length) {

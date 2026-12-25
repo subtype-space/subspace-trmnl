@@ -9,6 +9,15 @@ import { wrapSettingsPage } from '../../../utils/settingsLayout.js'
 const FLIGHT_PATTERN = /^[A-Z0-9]{2,3}\d{1,4}$/
 const TAIL_PATTERN = /^[A-Z0-9]{1,2}-?[A-Z0-9]{1,5}$/
 
+// "38.95, -77.46" to coordinates, rounded to about 1 km. Null if invalid.
+function parseLocation(raw: unknown): FlightPreferences['location'] | null {
+  const match = typeof raw === 'string' && raw.trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/)
+  if (!match) return null
+  const [lat, lon] = [Number(match[1]), Number(match[2])]
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
+  return { lat: Math.round(lat * 100) / 100, lon: Math.round(lon * 100) / 100 }
+}
+
 function renderSettingsPage(opts: {
   uuid: string
   jwt: string
@@ -16,6 +25,7 @@ function renderSettingsPage(opts: {
   tailNumbers: string
   pluginSettingId?: number | null
   error?: string
+  locationInput?: string // rejected location text, shown again with an error
   preferences?: FlightPreferences
   saved?: boolean
 }): string {
@@ -33,12 +43,13 @@ function renderSettingsPage(opts: {
   const body = `
     <style>
       label.field-label { display:block; }
-      .label-hint { font-weight:400; text-transform:none; letter-spacing:0; }
-      select, .track button { color:var(--text); background:var(--input-bg); border:1px solid var(--border); border-radius:6px; padding:9px; font:inherit; }
+      .label-hint { font-size:11px; font-weight:400; color:var(--text-muted); text-transform:none; letter-spacing:0; }
+      select, .track button, #locate { color:var(--text); background:var(--input-bg); border:1px solid var(--border); border-radius:6px; padding:9px; font:inherit; }
       select { display:block; width:100%; margin:5px 0 12px; padding-right:34px; appearance:none; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%2364748b' stroke-width='2'%3E%3Cpath d='M1 1l5 5 5-5'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 12px center; }
       .track { display:flex; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid var(--border); }
       .track strong { flex:1; overflow-wrap:anywhere; }
       .track button { min-width:36px; cursor:pointer; }
+      #locate { flex-shrink:0; cursor:pointer; }
       .track button:disabled { opacity:.4; }
       #pills:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; list-style:none; }
       #pills li { display:flex; align-items:center; padding-left:10px; background:var(--bg); border:1px solid var(--border); border-radius:999px; font-weight:600; overflow-wrap:anywhere; }
@@ -47,10 +58,11 @@ function renderSettingsPage(opts: {
       #entry-error { white-space:pre-line; }
       #pills button { padding:4px 10px 4px 6px; font:inherit; font-size:16px; line-height:1; color:var(--text-muted); background:none; border:0; cursor:pointer; }
       #pills button:hover { color:var(--accent); }
+      .location { display:flex; gap:8px; margin-top:5px; }
       .choices { display:flex; gap:12px; }
       .choices label { flex:1; }
     </style>
-    <script defer src="/public/flight-settings.js?v=2"></script>
+    <script defer src="/public/flight-settings.js?v=3"></script>
     <form method="POST" action="/v1/trmnl/flights/manage">
       <input type="hidden" name="uuid" value="${safeUuid}"/>
       <input type="hidden" name="jwt" value="${safeJwt}"/>
@@ -81,11 +93,29 @@ function renderSettingsPage(opts: {
             <option value="all">Rotate all</option>
             <option value="active" ${prefs.rotation === 'active' ? 'selected' : ''}>Prioritize active flights</option>
             <option value="pin" ${prefs.rotation === 'pin' ? 'selected' : ''}>Pin one flight</option>
+            <option value="nearby" ${prefs.rotation === 'nearby' ? 'selected' : ''}>Closest flight overhead</option>
           </select>
         </label>
         <label id="pin">Pinned flight
           <select name="pinned">${order.map((key) => `<option value="${escapeHtml(key)}" ${prefs.pinned === key ? 'selected' : ''}>${escapeHtml(key.split(':')[1])}</option>`).join('')}</select>
         </label>
+        <div id="nearby" hidden>
+          <label for="location">Location <span class="label-hint">Latitude, longitude</span></label>
+          <div class="location">
+            <input
+              type="text"
+              id="location" name="location"
+              value="${escapeHtml(opts.locationInput ?? (prefs.location ? `${prefs.location.lat}, ${prefs.location.lon}` : ''))}"
+              placeholder="38.95, -77.46"
+              pattern="\\s*-?\\d{1,2}(\\.\\d+)?\\s*,\\s*-?\\d{1,3}(\\.\\d+)?\\s*"
+              title="Latitude, longitude"
+              autocomplete="off"
+            />
+            <button type="button" id="locate">Use my location</button>
+          </div>
+          <p class="error" id="location-error" role="alert" ${opts.locationInput == null ? 'hidden' : ''}>Enter a valid latitude and longitude.</p>
+          <p class="hint">Rounded to about 1 km and sent to adsb.lol.</p>
+        </div>
         <div id="tracks"></div>
         <p class="hint" id="priority-hint" hidden>Active flights have priority and may display more often.</p>
       </div>
@@ -103,7 +133,7 @@ function renderSettingsPage(opts: {
     ${backLink}
 
     <div class="footer">
-      <p>Data from <a href="https://aerodatabox.com" target="_blank" rel="noopener">AeroDataBox</a>. Best coverage in the U.S., Canada and Europe.</p>
+      <p>Data from <a href="https://aerodatabox.com" target="_blank" rel="noopener">AeroDataBox</a> and <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (<a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a>). Best coverage in the U.S., Canada and Europe.</p>
       <p style="margin-top:6px;">Live telemetry (speed, altitude, heading) may be unavailable for flights in areas with sparse ADS-B receiver coverage, such as over the Atlantic.</p>
       <p style="margin-top:6px;">
         Problems? <a href="mailto:andrew@subtype.space">andrew@subtype.space</a> ·
@@ -159,10 +189,20 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
 
   const order = typeof req.body.order === 'string' ? req.body.order.split(',') : []
   const keys = targetsFor(rawFlights, rawTails, order).map((t) => t.key)
+  const nearby = req.body.rotation === 'nearby'
+  const location = parseLocation(req.body.location)
   const preferences: FlightPreferences = {
     metric: req.body.units === 'metric',
     twelveHour: req.body.clock === '12',
-    rotation: req.body.rotation === 'active' ? 'active' : req.body.rotation === 'pin' && keys.length ? 'pin' : 'all',
+    rotation: nearby
+      ? 'nearby'
+      : req.body.rotation === 'active'
+        ? 'active'
+        : req.body.rotation === 'pin' && keys.length
+          ? 'pin'
+          : 'all',
+    // The field is only sent in closest-flight mode, so keep the saved location in the others
+    location: location ?? settings?.preferences?.location,
     pinned: keys.includes(req.body.pinned) ? req.body.pinned : keys[0],
     order: keys,
   }
@@ -173,7 +213,8 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
     : flights.length + tails.length > MAX_TRACKED
       ? `Maximum ${MAX_TRACKED}.`
       : null
-  if (error) {
+  const badLocation = nearby && !location
+  if (error || badLocation) {
     res
       .status(400)
       .type('text/html')
@@ -185,7 +226,8 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
           tailNumbers: rawTails,
           pluginSettingId: settings?.plugin_setting_id,
           preferences,
-          error,
+          error: error ?? undefined,
+          locationInput: badLocation ? String(req.body.location ?? '') : undefined,
         })
       )
     return

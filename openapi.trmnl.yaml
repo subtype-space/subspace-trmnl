@@ -137,7 +137,10 @@ components:
           description: Comma-separated aircraft registrations
         rotation:
           type: string
-          enum: [all, active, pin]
+          enum: [all, active, pin, nearby]
+        location:
+          type: string
+          description: Latitude and longitude, e.g. "38.95, -77.46". Required when rotation is nearby. Rounded to two decimals.
         pinned:
           type: string
           description: Selected target key, e.g. "number:UA804" or "reg:N12345"

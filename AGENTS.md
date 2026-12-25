@@ -35,7 +35,7 @@ The server (`src/server.ts`) is an Express REST API serving TRMNL e-ink plugins 
 ### Directory Structure
 - `src/v1/` - Versioned API (routers, controllers)
 - `src/auth/` - TRMNL plugin auth (`trmnlAuth.ts`, hash-based tokens stored in SQLite)
-- `src/integrations/` - External API clients (WMATA metro, AeroDataBox flights)
+- `src/integrations/` - External API clients (WMATA metro, AeroDataBox flights, adsb.lol aircraft positions)
 - `src/types/` - TypeScript type definitions
 - `src/utils/` - Shared utilities (logger, database, rate limiter)
 
@@ -60,6 +60,8 @@ Optional:
 - `LOG_LEVEL` - Logging level (default: info)
 - `TRMNL_DB_PATH` - SQLite database path
 - `AERODATABOX_*_TTL_MIN` - AeroDataBox cache TTLs in minutes (see the flight tracker section)
+- `ADSBLOL_API_KEY` - adsb.lol key for closest-flight mode (works without one at 500 requests/day)
+- `AERODATABOX_NEARBY_DAILY_UNITS` - Daily AeroDataBox unit cap for closest-flight lookups (default: 700)
 - `ASSET_CACHE_BUST` - Append `?v=<app version>` to static asset URLs (airline logo banners) so a deploy busts the 7-day `maxAge` cache instead of waiting it out (default: false)
 
 ## Flight tracker API economics (as of October 2026)
@@ -67,6 +69,8 @@ Optional:
 The target provider is AeroDataBox direct (`AERODATABOX_PROVIDER=direct`, `https://api.aerodatabox.com`, `X-Api-Key` header): $19/mo, 40k units, 5 req/s, same unit costs as api.market. api.market raised its list price to $37.50/mo for 50k units in November 2026, but our account appears to be grandfathered at $30/mo for 60k units, with the cycle resetting on the 1st. Usage was 22.5k units by Dec 25 (on pace for ~28k, ~47%). As of December 2026, prod still runs on api.market: the change to direct (set the env vars, do one live lookup, then cancel api.market) is pending. The direct plan has no tier between 40k ($19) and 400k ($99). Each lookup is ~2 units. TRMNL's updated analytics count ~74 active devices that completed the full setup flow (the earlier "180 installs" figure was inflated). Usage was 13k units by Oct 13, pacing for ~30k/cycle (~50%). October usage was ~33k units, which is ~82% of the 40k direct cap. November usage was 17,582 requests (~35k units at ~2 units each), which is ~88% of the 40k direct cap and ~58% of our 60k api.market cap. November included the 30-min active TTL and the list cap raise from 4 to 20 flights (v1.20.17, v1.20.18). Revisit at ~85% sustained usage: tune the cache TTLs first, because the next direct tier is $99. November is above 85% of the direct cap, so set `AERODATABOX_ACTIVE_TTL_MIN=55` when prod changes to direct. TRMNL revenue no longer fully covers the API cost at this tier; that's accepted.
 
 Cache TTLs are set with env vars in `src/config.ts` (`AERODATABOX_*_TTL_MIN`, in minutes). Defaults: 30 min for active flights, 4 hr for settled ones, 55 min for not-found, 15 min within 2 hr of departure (before wheels-up). The active TTL and the near-departure window are the main levers on quota if usage climbs. Change them in the deployment env, not in code. October's ~33k units were measured with a 55-min active TTL.
+
+Closest-flight mode uses adsb.lol only to find the plane, because AeroDataBox has no location search. AeroDataBox then supplies the flight details by callsign. Most refreshes find a new plane, so the cache rarely helps: budget up to ~2,900 units per device per month at a 30-min refresh. `AERODATABOX_NEARBY_DAILY_UNITS` caps this so tracked flights always have quota. On Dec 25, 2026, 15 of 15 sampled callsigns matched. OpenSky, adsb.fi and airplanes.live restrict commercial use; adsb.lol is ODbL and needs attribution.
 
 We evaluated the Flightradar24 API and passed on it. Their API (unlike their website) has no schedule or status data — no scheduled times, delays, or cancellations — and at 8 credits per flight we'd have zero quota headroom. Their 60k credit Explorer promo also shrinks to 30k after Dec 31, 2026, and credit top-ups require an active subscription, so there's no cheap standalone option. If schedule coverage ever becomes the real problem, compare against FlightAware AeroAPI or OAG, not FR24.
 
