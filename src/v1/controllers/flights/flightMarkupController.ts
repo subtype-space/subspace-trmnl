@@ -3,7 +3,6 @@ import { config } from '../../../config.js'
 import type { FlightDisplayData } from '../../../types/aerodatabox/types.js'
 import { logger } from '../../../utils/logger.js'
 import { getFlightSettingsByUuid, recordFlightUsage } from '../../../utils/dbConnector.js'
-import { parseTrmnlMeta } from '../../../utils/trmnlMeta.js'
 import { AeroClient } from '../../../integrations/aerodatabox/aeroClient.js'
 import { buildFlightDisplayData } from '../../../integrations/aerodatabox/statusMapper.js'
 import { renderMarkup } from '../../../integrations/aerodatabox/renderer.js'
@@ -68,10 +67,6 @@ export const flightMarkupController: RequestHandler = async (req, res) => {
     return
   }
 
-  const meta = parseTrmnlMeta(trmnlRaw)
-
-  const utcOffset = Number(meta?.user?.utc_offset ?? 0)
-
   let settings
   let settingsUnavailable = false
   try {
@@ -87,7 +82,7 @@ export const flightMarkupController: RequestHandler = async (req, res) => {
   const baseUrl = new URL(config.api.publicBaseUrl).origin
   function send(data: FlightDisplayData | null, message?: string) {
     const render = (variant: Parameters<typeof renderMarkup>[1]) =>
-      renderMarkup(data, variant, utcOffset, baseUrl, config.api.assetVersion, message)
+      renderMarkup(data, variant, baseUrl, config.api.assetVersion, message)
     res.json({
       markup: render('full'),
       markup_half_horizontal: render('half_horizontal'),

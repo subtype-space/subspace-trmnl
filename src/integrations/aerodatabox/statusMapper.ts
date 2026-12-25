@@ -55,6 +55,13 @@ export function mapAeroStatus(status: AeroFlightStatus): string {
   }
 }
 
+// Progress along the route from the reported position
+function routeProgress({ location, departure, arrival }: AeroFlightContract): number | null {
+  const from = departure.airport.location
+  const to = arrival.airport.location
+  return calcProgress(location?.lat, location?.lon, from?.lat, from?.lon, to?.lat, to?.lon)
+}
+
 // Refine "In Flight" status using location altitude data
 function refineInFlightStatus(flight: AeroFlightContract): string {
   const loc = flight.location
@@ -69,14 +76,7 @@ function refineInFlightStatus(flight: AeroFlightContract): string {
   // Use progress along route to determine which status to use
   if (altFeet < 10000) {
     if (flight.status === 'Approaching') return 'Descending'
-    const progress = calcProgress(
-      loc.lat,
-      loc.lon,
-      flight.departure.airport.location?.lat,
-      flight.departure.airport.location?.lon,
-      flight.arrival.airport.location?.lat,
-      flight.arrival.airport.location?.lon
-    )
+    const progress = routeProgress(flight)
     if (progress != null) return progress >= DESCENT_PROGRESS_THRESHOLD ? 'Descending' : 'Climbing'
     return 'Climbing'
   }
@@ -87,13 +87,9 @@ function refineInFlightStatus(flight: AeroFlightContract): string {
 function inferProgressFromStatus(status: AeroFlightStatus): number | null {
   switch (status) {
     case 'Expected':
-      return 0
     case 'CheckIn':
-      return 0
     case 'Boarding':
-      return 0
     case 'GateClosed':
-      return 0
     case 'Delayed':
       return 0
     case 'Departed':
@@ -323,14 +319,7 @@ export function buildFlightDisplayData(
   } else if (landed) {
     progressPct = 100
   } else if (loc) {
-    progressPct = calcProgress(
-      loc.lat,
-      loc.lon,
-      flight.departure.airport.location?.lat,
-      flight.departure.airport.location?.lon,
-      flight.arrival.airport.location?.lat,
-      flight.arrival.airport.location?.lon
-    )
+    progressPct = routeProgress(flight)
   } else if (awaitingDeparture) {
     progressPct = 0
   }

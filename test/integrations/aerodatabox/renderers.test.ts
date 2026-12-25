@@ -30,12 +30,12 @@ const sampleFlight: FlightDisplayData = {
 describe('renderMarkup', () => {
   it('renders compact cards for missing and unavailable data', () => {
     const empty = { ...sampleFlight, airlineIcao: '', depAirport: '', arrAirport: '', depTime: '--', eta: '--', progressPct: null, minsRemaining: null }
-    const nf = renderMarkup({ ...empty, status: 'Flight not found', notFound: true }, 'full', 0, 'https://example.com')
+    const nf = renderMarkup({ ...empty, status: 'Flight not found', notFound: true }, 'full', 'https://example.com')
     expect(nf).toContain('class="flight-nf"')
     expect(nf).toContain('UA 1074')
     expect(nf).toContain('Flight not found')
     expect(nf).not.toContain('<svg')
-    const unavailable = renderMarkup({ ...empty, status: 'Data unavailable' }, 'full', 0, 'https://example.com')
+    const unavailable = renderMarkup({ ...empty, status: 'Data unavailable' }, 'full', 'https://example.com')
     expect(unavailable).toContain('class="flight-nf"')
     expect(unavailable).not.toContain('<svg')
   })
@@ -43,23 +43,23 @@ describe('renderMarkup', () => {
   it('never prints the code twice when there is no airline: "Aircraft" for tail lookups, nothing otherwise', () => {
     const noAirline = { ...sampleFlight, flightIata: 'N12345', airlineIata: '', airlineIcao: '' }
     for (const variant of ['full', 'half_horizontal'] as const) {
-      const tail = renderMarkup({ ...noAirline, byTail: true }, variant, 0, 'https://example.com')
+      const tail = renderMarkup({ ...noAirline, byTail: true }, variant, 'https://example.com')
       expect(tail).toContain('<span class="airline-name">Aircraft</span>')
       expect(tail.split('N12345').length - 1).toBe(1)
-      const num = renderMarkup(noAirline, variant, 0, 'https://example.com')
+      const num = renderMarkup(noAirline, variant, 'https://example.com')
       expect(num).not.toContain('<span class="airline-name">')
       expect(num.split('N12345').length - 1).toBe(1)
     }
   })
 
   it('renders the empty-state prompt when there are no flights', () => {
-    const out = renderMarkup(null, 'full', 0, 'https://example.com')
+    const out = renderMarkup(null, 'full', 'https://example.com')
     expect(out).toContain('Configure flights')
     expect(out).toContain('Flight Tracker')
   })
 
   it('renders the full variant with a hero arc and a single info row (no stat cards)', () => {
-    const out = renderMarkup(sampleFlight, 'full', 0, 'https://example.com')
+    const out = renderMarkup(sampleFlight, 'full', 'https://example.com')
     expect(out).toContain('view--full')
     expect(out).toContain('<svg') // great-circle arc
     expect(out).toContain('UA 1074') // formatted flight code
@@ -71,7 +71,7 @@ describe('renderMarkup', () => {
   })
 
   it('renders the flat route line with solid-flown / gray-remaining in flight on half_horizontal', () => {
-    const out = renderMarkup(sampleFlight, 'half_horizontal', 0, 'https://example.com')
+    const out = renderMarkup(sampleFlight, 'half_horizontal', 'https://example.com')
     expect(out).toContain('view--half_horizontal')
     // assert on element usage, not the (always-present) CSS rule of the same name
     expect(out).toContain('class="route-line route-line-flown"')
@@ -80,37 +80,37 @@ describe('renderMarkup', () => {
 
   it('keeps the remaining route dotted before departure', () => {
     const pre = { ...sampleFlight, progressPct: 0, minsToDeparture: 30 }
-    expect(renderMarkup(pre, 'half_horizontal', 0, 'https://example.com')).toContain('class="route-line route-line-remaining"')
-    expect(renderMarkup(pre, 'full', 0, 'https://example.com')).toContain('stroke-dasharray')
-    const mid = renderMarkup(sampleFlight, 'full', 0, 'https://example.com')
+    expect(renderMarkup(pre, 'half_horizontal', 'https://example.com')).toContain('class="route-line route-line-remaining"')
+    expect(renderMarkup(pre, 'full', 'https://example.com')).toContain('stroke-dasharray')
+    const mid = renderMarkup(sampleFlight, 'full', 'https://example.com')
     expect(mid).toContain('stroke="#888"')
     expect(mid).not.toContain('stroke-dasharray')
   })
 
   it('uses the remaining style on both sides when progress is unknown', () => {
-    const out = renderMarkup({ ...sampleFlight, progressPct: null }, 'half_horizontal', 0, 'https://example.com')
+    const out = renderMarkup({ ...sampleFlight, progressPct: null }, 'half_horizontal', 'https://example.com')
     expect(out).not.toContain('class="route-line route-line-flown"')
     expect(out.match(/class="route-line route-line-remaining route-line--airborne"/g)).toHaveLength(2)
   })
 
   it('leads the info row with the arrival countdown and trails live telemetry as secondary text', () => {
-    const out = renderMarkup(sampleFlight, 'full', 0, 'https://example.com')
+    const out = renderMarkup(sampleFlight, 'full', 'https://example.com')
     expect(out).toContain('>ARRIVING IN<')
     expect(out).toContain('2h 18m')
     expect(out).toContain('class="info-telemetry"><span>37,000 ft</span><span>503 mph</span><span>251°</span><')
     // half variants drop heading to save width
-    const half = renderMarkup(sampleFlight, 'half_vertical', 0, 'https://example.com')
+    const half = renderMarkup(sampleFlight, 'half_vertical', 'https://example.com')
     expect(half).toContain('<span>37,000 ft</span><span>503 mph</span><')
     expect(half).not.toContain('251°')
   })
 
   it('hides telemetry when it is not meaningful (on the ground, landed, or unknown readings)', () => {
-    const ground = renderMarkup({ ...sampleFlight, status: 'On Ground', altitudeFt: 'Ground', speedMph: '12' }, 'full', 0, 'https://example.com')
+    const ground = renderMarkup({ ...sampleFlight, status: 'On Ground', altitudeFt: 'Ground', speedMph: '12' }, 'full', 'https://example.com')
     expect(ground).not.toContain('class="info-telemetry"')
-    const landed = renderMarkup({ ...sampleFlight, status: 'Arrived', minsRemaining: -30 }, 'full', 0, 'https://example.com')
+    const landed = renderMarkup({ ...sampleFlight, status: 'Arrived', minsRemaining: -30 }, 'full', 'https://example.com')
     expect(landed).not.toContain('class="info-telemetry"')
     // a partial reading drops the unknown parts instead of printing --
-    const partial = renderMarkup({ ...sampleFlight, speedMph: '--', heading: '--' }, 'full', 0, 'https://example.com')
+    const partial = renderMarkup({ ...sampleFlight, speedMph: '--', heading: '--' }, 'full', 'https://example.com')
     expect(partial).toContain('class="info-telemetry"><span>37,000 ft</span><')
   })
 
@@ -124,7 +124,7 @@ describe('renderMarkup', () => {
       minsRemaining: 372,
       progressPct: 0,
     }
-    const out = renderMarkup(preFlight, 'full', 0, 'https://example.com')
+    const out = renderMarkup(preFlight, 'full', 'https://example.com')
     expect(out).toContain('class="flight-info"') // same info row as the in-flight leg
     expect(out).toContain('>ARRIVING IN<')
     expect(out).toContain('6h 12m')
@@ -134,11 +134,11 @@ describe('renderMarkup', () => {
   })
 
   it('labels the arc with completion % only mid-flight', () => {
-    const mid = renderMarkup(sampleFlight, 'full', 0, 'https://example.com')
+    const mid = renderMarkup(sampleFlight, 'full', 'https://example.com')
     expect(mid).toContain('>62%</tspan><tspan font-weight="600"> flown</tspan>')
-    const pre = renderMarkup({ ...sampleFlight, progressPct: 0, minsToDeparture: 30 }, 'full', 0, 'https://example.com')
+    const pre = renderMarkup({ ...sampleFlight, progressPct: 0, minsToDeparture: 30 }, 'full', 'https://example.com')
     expect(pre).not.toContain('class="arc-pct"')
-    const done = renderMarkup({ ...sampleFlight, status: 'Arrived', progressPct: 100 }, 'full', 0, 'https://example.com')
+    const done = renderMarkup({ ...sampleFlight, status: 'Arrived', progressPct: 100 }, 'full', 'https://example.com')
     expect(done).not.toContain('class="arc-pct"')
   })
 
@@ -152,21 +152,21 @@ describe('renderMarkup', () => {
       minsRemaining: null,
       progressPct: null,
     }
-    const out = renderMarkup(errorState, 'full', 0, 'https://example.com')
+    const out = renderMarkup(errorState, 'full', 'https://example.com')
     expect(out).not.toContain('class="flight-info"')
   })
 
   it('leads with the logo, and left-aligns the header when there is no logo to balance it', () => {
-    const withLogo = renderMarkup(sampleFlight, 'full', 0, 'https://example.com')
+    const withLogo = renderMarkup(sampleFlight, 'full', 'https://example.com')
     expect(withLogo).toContain('/public/radarbox_banners/UAL.png')
     expect(withLogo).not.toContain('class="flight-top flight-top--no-logo"')
-    const noLogo = renderMarkup({ ...sampleFlight, airlineIcao: '' }, 'full', 0, 'https://example.com')
+    const noLogo = renderMarkup({ ...sampleFlight, airlineIcao: '' }, 'full', 'https://example.com')
     expect(noLogo).not.toContain('<img')
     expect(noLogo).toContain('class="flight-top flight-top--no-logo"')
   })
 
   it('stacks dep/arr times under the airport codes on half variants (not as duplicate stats)', () => {
-    const out = renderMarkup(sampleFlight, 'half_vertical', 0, 'https://example.com')
+    const out = renderMarkup(sampleFlight, 'half_vertical', 'https://example.com')
     expect(out).toContain('route-end')
     expect(out).toContain('route-time')
     expect(out).toContain('08:12') // departure under BOS
@@ -177,43 +177,43 @@ describe('renderMarkup', () => {
   })
 
   it('renders the plane as an SVG silhouette rather than the engine-heavy ✈ glyph', () => {
-    const full = renderMarkup(sampleFlight, 'full', 0, 'https://example.com')
-    const half = renderMarkup(sampleFlight, 'half_vertical', 0, 'https://example.com')
+    const full = renderMarkup(sampleFlight, 'full', 'https://example.com')
+    const half = renderMarkup(sampleFlight, 'half_vertical', 'https://example.com')
     expect(full).not.toContain('✈')
     expect(half).not.toContain('✈')
     expect(half).toContain('plane-icon') // inline SVG on the flat route line
   })
 
   it('spells out notable (>15 min) deviations as an explicit delay amount plus the scheduled time', () => {
-    const late = renderMarkup({ ...sampleFlight, delayMin: 22, schedEta: '14:14' }, 'full', 0, 'https://example.com')
+    const late = renderMarkup({ ...sampleFlight, delayMin: 22, schedEta: '14:14' }, 'full', 'https://example.com')
     expect(late).toContain('>22m late<')
     expect(late).toContain('>was 14:14<')
 
-    const early = renderMarkup({ ...sampleFlight, delayMin: -20, schedEta: '14:56' }, 'full', 0, 'https://example.com')
+    const early = renderMarkup({ ...sampleFlight, delayMin: -20, schedEta: '14:56' }, 'full', 'https://example.com')
     expect(early).toContain('>20m early<')
     expect(early).toContain('>was 14:56<')
 
-    const long = renderMarkup({ ...sampleFlight, delayMin: 95, schedEta: '13:01' }, 'full', 0, 'https://example.com')
+    const long = renderMarkup({ ...sampleFlight, delayMin: 95, schedEta: '13:01' }, 'full', 'https://example.com')
     expect(long).toContain('>1h 35m late<')
 
     // minor deviations stay inside the on-time window: no callout (matches the "On time" verdict)
-    const minor = renderMarkup({ ...sampleFlight, delayMin: 10, schedEta: '14:26' }, 'full', 0, 'https://example.com')
+    const minor = renderMarkup({ ...sampleFlight, delayMin: 10, schedEta: '14:26' }, 'full', 'https://example.com')
     expect(minor).not.toContain('m late<')
     expect(minor).not.toContain('>was ')
 
     // unknown schedule: no callout
-    const unknown = renderMarkup({ ...sampleFlight, delayMin: 40, schedEta: '--' }, 'full', 0, 'https://example.com')
+    const unknown = renderMarkup({ ...sampleFlight, delayMin: 40, schedEta: '--' }, 'full', 'https://example.com')
     expect(unknown).not.toContain('m late<')
   })
 
   it('fits the deviation to each variant (stacked on full, delta-only everywhere else)', () => {
     const late = { ...sampleFlight, delayMin: 22, schedEta: '14:14' }
     for (const variant of ['half_horizontal', 'half_vertical'] as const) {
-      const half = renderMarkup(late, variant, 0, 'https://example.com')
+      const half = renderMarkup(late, variant, 'https://example.com')
       expect(half).toContain('>22m late<')
       expect(half).not.toContain('was 14:14')
     }
-    const quad = renderMarkup(late, 'quadrant', 0, 'https://example.com')
+    const quad = renderMarkup(late, 'quadrant', 'https://example.com')
     expect(quad).toContain('>22m late<')
     expect(quad).not.toContain('was 14:14')
   })
@@ -221,7 +221,7 @@ describe('renderMarkup', () => {
   it('calls out departure and arrival deviations independently', () => {
     // Departed 26 late but arriving only 10 early: origin gets the callout, arrival doesn't.
     const mixed = { ...sampleFlight, depDelayMin: 26, schedDep: '07:46', delayMin: -10, schedEta: '14:46' }
-    const out = renderMarkup(mixed, 'full', 0, 'https://example.com')
+    const out = renderMarkup(mixed, 'full', 'https://example.com')
     expect(out).toContain('>26m late<')
     expect(out).toContain('>was 07:46<')
     expect(out).not.toContain('was 14:46')
@@ -229,27 +229,27 @@ describe('renderMarkup', () => {
 
   it('shows the on-time verdict in the header status line, and hides it when unknown', () => {
     const onTime = { ...sampleFlight, delayString: 'On time' }
-    expect(renderMarkup(onTime, 'full', 0, 'https://example.com')).toContain('Cruising <span class="flight-adherence">· On time')
+    expect(renderMarkup(onTime, 'full', 'https://example.com')).toContain('Cruising <span class="flight-adherence">· On time')
     for (const variant of ['half_horizontal', 'half_vertical', 'quadrant'] as const) {
-      expect(renderMarkup(onTime, variant, 0, 'https://example.com')).not.toContain('·')
+      expect(renderMarkup(onTime, variant, 'https://example.com')).not.toContain('·')
     }
-    const delayed = renderMarkup({ ...sampleFlight, delayString: 'Delayed' }, 'full', 0, 'https://example.com')
+    const delayed = renderMarkup({ ...sampleFlight, delayString: 'Delayed' }, 'full', 'https://example.com')
     expect(delayed).toContain('class="flight-adherence"')
     expect(delayed).toContain('Delayed')
-    const unknown = renderMarkup({ ...sampleFlight, delayString: null }, 'full', 0, 'https://example.com')
+    const unknown = renderMarkup({ ...sampleFlight, delayString: null }, 'full', 'https://example.com')
     expect(unknown).not.toContain('class="flight-adherence"')
     expect(unknown).not.toContain('·')
   })
 
   it('does not surface delayString on half variants (the "was" anchors carry the delay there)', () => {
-    const out = renderMarkup({ ...sampleFlight, delayString: 'Delayed' }, 'half_horizontal', 0, 'https://example.com')
+    const out = renderMarkup({ ...sampleFlight, delayString: 'Delayed' }, 'half_horizontal', 'https://example.com')
     expect(out).not.toContain('class="flight-adherence"')
     expect(out).not.toContain('Delayed') // status is 'Cruising'; adherence never rendered on halves
   })
 
   it('counts down to departure (DEPARTS IN) pre-takeoff, then to arrival (ARRIVING IN)', () => {
     const noTelemetry = { ...sampleFlight, altitudeFt: '--', speedMph: '--', heading: '--' }
-    const preDep = renderMarkup({ ...noTelemetry, status: 'Boarding', minsToDeparture: 45 }, 'full', 0, 'https://example.com')
+    const preDep = renderMarkup({ ...noTelemetry, status: 'Boarding', minsToDeparture: 45 }, 'full', 'https://example.com')
     expect(preDep).toContain('>DEPARTS IN<')
     expect(preDep).toContain('45m')
     expect(preDep).not.toContain('>ARRIVING IN<')
@@ -258,7 +258,6 @@ describe('renderMarkup', () => {
     const airborne = renderMarkup(
       { ...noTelemetry, status: 'In Flight', minsToDeparture: -20, minsRemaining: 140 },
       'full',
-      0,
       'https://example.com'
     )
     expect(airborne).toContain('>ARRIVING IN<')
@@ -266,7 +265,7 @@ describe('renderMarkup', () => {
     expect(airborne).not.toContain('>DEPARTS IN<')
 
     // half variants have room for the full labels too
-    const halfPre = renderMarkup({ ...noTelemetry, status: 'Boarding', minsToDeparture: 45 }, 'half_vertical', 0, 'https://example.com')
+    const halfPre = renderMarkup({ ...noTelemetry, status: 'Boarding', minsToDeparture: 45 }, 'half_vertical', 'https://example.com')
     expect(halfPre).toContain('>DEPARTS IN<')
     expect(halfPre).not.toContain('DEP IN<')
   })
@@ -284,7 +283,7 @@ describe('renderMarkup', () => {
       minsRemaining: -312,
       eta: '14:54',
     }
-    const full = renderMarkup(arrived, 'full', 0, 'https://example.com')
+    const full = renderMarkup(arrived, 'full', 'https://example.com')
     expect(full).toContain('>ARRIVED<')
     expect(full).toContain('>5h 12m ago<')
     expect(full).toContain('class="info-primary info-primary--past"') // historical -> rendered quieter than a live countdown
@@ -292,18 +291,18 @@ describe('renderMarkup', () => {
     expect(full).not.toContain('>ARRIVING IN<')
     expect(full).not.toContain('>Arriving<')
 
-    const half = renderMarkup(arrived, 'half_horizontal', 0, 'https://example.com')
+    const half = renderMarkup(arrived, 'half_horizontal', 'https://example.com')
     expect(half).toContain('>ARRIVED<')
     expect(half).not.toContain('ARRIVING IN')
 
-    const likely = renderMarkup({ ...arrived, status: 'Likely Arrived' }, 'full', 0, 'https://example.com')
+    const likely = renderMarkup({ ...arrived, status: 'Likely Arrived' }, 'full', 'https://example.com')
     expect(likely).not.toContain('>ARRIVED<')
     expect(likely).toContain('>LAST ETA<')
     expect(likely).not.toContain('5h 12m ago')
     expect(likely).not.toContain('>Arriving<')
 
     // no countdown data: fall back to the landing clock
-    const noCountdown = renderMarkup({ ...arrived, minsRemaining: null }, 'full', 0, 'https://example.com')
+    const noCountdown = renderMarkup({ ...arrived, minsRemaining: null }, 'full', 'https://example.com')
     expect(noCountdown).toContain('class="info-value">14:54<')
   })
 })

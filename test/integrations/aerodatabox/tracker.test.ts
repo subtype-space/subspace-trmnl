@@ -66,7 +66,7 @@ it('uses the predicted clock for delay and countdown, and displays local dates a
     arrZone: 'JST',
     lastUpdated: '28m ago',
   })
-  const html = renderMarkup(data, 'full', 0, 'https://example.org')
+  const html = renderMarkup(data, 'full', 'https://example.org')
   for (const label of ['Terminal A', 'Gate B&lt;2', '<sup>+1</sup>', 'Updated 28m ago']) expect(html).toContain(label)
   expect(html.match(/[•·]/g)).toEqual(['·'])
   expect(html).toContain('class="flight-adherence">· Delayed')
@@ -85,18 +85,18 @@ it.each([
   expect(data.depZone).toBe(label)
   expect(data.arrZone).toBe(label)
   for (const variant of ['full', 'half_horizontal', 'half_vertical', 'quadrant'] as const) {
-    expect(renderMarkup(data, variant, 0, 'https://example.org')).toContain(`class="airport-zone">${label}</span>`)
+    expect(renderMarkup(data, variant, 'https://example.org')).toContain(`class="airport-zone">${label}</span>`)
   }
 })
 it.each(['Canceled', 'CanceledUncertain', 'Diverted'] as const)('suppresses telemetry and countdowns for %s', (status) => {
   const data = buildFlightDisplayData({ ...flight, status })
   expect(data).toMatchObject({ progressPct: null, minsToDeparture: null, minsRemaining: null, altitudeFt: '--' })
   for (const variant of ['full', 'half_horizontal', 'half_vertical', 'quadrant'] as const)
-    expect(renderMarkup(data, variant, 0, 'https://example.org')).not.toMatch(/DEPARTS IN|ARRIVING IN|<svg|30m late/)
+    expect(renderMarkup(data, variant, 'https://example.org')).not.toMatch(/DEPARTS IN|ARRIVING IN|<svg|30m late/)
 })
 it('adapts airport details and units to the flight phase', () => {
   const active = buildFlightDisplayData({ ...flight, status: 'EnRoute' }, { metric: true }, true)
-  const html = renderMarkup(active, 'full', 0, 'https://example.org')
+  const html = renderMarkup(active, 'full', 'https://example.org')
   expect(html).toContain('3,048 m')
   expect(html).toContain('161 km/h')
   expect(html).toContain('Last known data 28m ago')
@@ -182,7 +182,7 @@ it.each(['Boarding', 'CheckIn', 'GateClosed', 'Delayed'] as const)('keeps overdu
   vi.advanceTimersByTime(65 * minute)
   const data = buildFlightDisplayData({ ...flight, status })
   expect(data.progressPct).toBe(0)
-  const html = renderMarkup(data, 'full', 0, 'https://example.org')
+  const html = renderMarkup(data, 'full', 'https://example.org')
   expect(html).toContain('Gate B&lt;2')
   expect(html).not.toMatch(/ARRIVING IN|DEPARTS IN|% flown/)
 })
@@ -195,12 +195,12 @@ it('keeps a positive countdown for the final seconds before departure', () => {
   vi.advanceTimersByTime(50 * minute - 10000)
   const data = buildFlightDisplayData(flight)
   expect(data.minsToDeparture).toBe(1)
-  expect(renderMarkup(data, 'full', 0, 'https://example.org')).toContain('DEPARTS IN')
+  expect(renderMarkup(data, 'full', 'https://example.org')).toContain('DEPARTS IN')
 })
 it('shows the tracked registration with the airline flight on every size without placeholder aircraft', () => {
   const data = { ...buildFlightDisplayData(flight), byTail: true, trackedTail: 'N12345' }
   for (const variant of ['full', 'half_horizontal', 'half_vertical', 'quadrant'] as const) {
-    const html = renderMarkup(data, variant, 0, 'https://example.org')
+    const html = renderMarkup(data, variant, 'https://example.org')
     expect(html).toContain('Tail N12345')
     expect(html).toContain('UA123')
     expect(html).not.toContain('>--<')
@@ -211,7 +211,7 @@ it('distinguishes an elapsed ETA from a confirmed landing', () => {
   vi.setSystemTime(new Date('2026-05-02T06:00Z'))
   const data = buildFlightDisplayData({ ...flight, status: 'EnRoute' })
   expect(data.status).toBe('Likely Arrived')
-  const html = renderMarkup(data, 'full', 0, 'https://example.org')
+  const html = renderMarkup(data, 'full', 'https://example.org')
   expect(html).toContain('LAST ETA')
   expect(html).not.toMatch(/>ARRIVED<|Baggage 6/)
 })
@@ -221,7 +221,7 @@ it('labels schedule-only progress across all layouts without implying a confirme
   const data = buildFlightDisplayData({ ...flight, location: undefined })
   expect(data).toMatchObject({ status: 'Status Unconfirmed', estimatedProgress: true, progressPct: 50 })
   for (const variant of ['full', 'half_horizontal', 'half_vertical', 'quadrant'] as const) {
-    const html = renderMarkup(data, variant, 0, 'https://example.org')
+    const html = renderMarkup(data, variant, 'https://example.org')
     expect(html).not.toMatch(/Scheduled|> flown</)
     expect(html).toContain(variant === 'full' ? ' estimated</tspan>' : 'Est. 50%')
   }
@@ -248,7 +248,7 @@ it('keeps recent airborne positions ahead of a stale ETA and an upcoming leg', a
   expect(chosen?.status).toBe('EnRoute')
   const data = buildFlightDisplayData(current)
   expect(data).toMatchObject({ status: 'Cruising', estimatedProgress: false, progressPct: 80, airportInfo: [] })
-  expect(renderMarkup(data, 'full', 0, 'https://example.org')).toContain('> flown</tspan>')
+  expect(renderMarkup(data, 'full', 'https://example.org')).toContain('> flown</tspan>')
   expect(buildFlightDisplayData({ ...current, status: 'Arrived' }).status).toBe('Arrived')
   expect(buildFlightDisplayData({ ...current, status: 'Canceled' }).status).toBe('Canceled')
 })
