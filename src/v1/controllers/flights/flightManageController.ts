@@ -22,8 +22,6 @@ function renderSettingsPage(opts: {
   const safeUuid = escapeHtml(opts.uuid)
   const safeJwt = escapeHtml(opts.jwt)
 
-  const errorHtml = opts.error ? `<p class="error">${escapeHtml(opts.error)}</p>` : ''
-
   const successHtml = opts.saved ? `<p class="success">Settings saved.</p>` : ''
 
   const backLink = opts.pluginSettingId
@@ -35,53 +33,45 @@ function renderSettingsPage(opts: {
   const body = `
     <style>
       label.field-label { display:block; }
+      .label-hint { font-weight:400; text-transform:none; letter-spacing:0; }
       select, .track button { color:var(--text); background:var(--input-bg); border:1px solid var(--border); border-radius:6px; padding:9px; font:inherit; }
-      select { display:block; width:100%; margin:5px 0 12px; }
+      select { display:block; width:100%; margin:5px 0 12px; padding-right:34px; appearance:none; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%2364748b' stroke-width='2'%3E%3Cpath d='M1 1l5 5 5-5'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 12px center; }
       .track { display:flex; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid var(--border); }
       .track strong { flex:1; overflow-wrap:anywhere; }
       .track button { min-width:36px; cursor:pointer; }
       .track button:disabled { opacity:.4; }
+      #pills:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; list-style:none; }
+      #pills li { display:flex; align-items:center; padding-left:10px; background:var(--bg); border:1px solid var(--border); border-radius:999px; font-weight:600; overflow-wrap:anywhere; }
+      #pills .invalid, #pills .invalid button { color:#ef4444; }
+      #pills .invalid { border-color:#ef4444; background:rgba(239,68,68,0.08); }
+      #entry-error { white-space:pre-line; }
+      #pills button { padding:4px 10px 4px 6px; font:inherit; font-size:16px; line-height:1; color:var(--text-muted); background:none; border:0; cursor:pointer; }
+      #pills button:hover { color:var(--accent); }
       .choices { display:flex; gap:12px; }
       .choices label { flex:1; }
     </style>
-    <script defer src="/public/flight-settings.js?v=1"></script>
+    <script defer src="/public/flight-settings.js?v=2"></script>
     <form method="POST" action="/v1/trmnl/flights/manage">
       <input type="hidden" name="uuid" value="${safeUuid}"/>
       <input type="hidden" name="jwt" value="${safeJwt}"/>
 
       <div class="card">
-        <label class="field-label" for="numbers">Flight numbers</label>
+        <label class="field-label" for="entry">Flights <span class="label-hint">Flight or tail numbers</span></label>
+        <ul id="pills" hidden></ul>
         <input
           type="text"
-          id="numbers" name="flightNumbers"
-          value="${escapeHtml(opts.flightNumbers)}"
-          placeholder="UA804, DL123"
+          id="entry" name="entry"
+          placeholder="UA804, DAL123, N12345"
           autocomplete="off"
           autocorrect="off"
           autocapitalize="characters"
           spellcheck="false"
+          enterkeyhint="done"
         />
-        <p class="hint">
-          Enter flight numbers separated by commas — e.g. <strong>UA804, DL123</strong>.
-          IATA (UA804) and ICAO (UAL804) formats are both accepted.
-        </p>
-        <label class="field-label section-gap" for="tails">Tail numbers</label>
-        <input
-          type="text"
-          id="tails" name="tailNumbers"
-          value="${escapeHtml(opts.tailNumbers)}"
-          placeholder="N12345, C-FABC"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="characters"
-          spellcheck="false"
-        />
-        ${errorHtml}
+        <input type="hidden" name="flightNumbers" value="${escapeHtml(opts.flightNumbers)}"/>
+        <input type="hidden" name="tailNumbers" value="${escapeHtml(opts.tailNumbers)}"/>
+        <p class="error" id="entry-error" role="alert" ${opts.error ? '' : 'hidden'}>${escapeHtml(opts.error ?? '')}</p>
         ${successHtml}
-        <p class="hint">
-          Track an aircraft by registration — shows its current or next flight. Up to ${MAX_TRACKED} flights and tail numbers combined.
-          Coverage is best for airline aircraft; private and charter flights may not be found.
-        </p>
       </div>
       <div class="card">
         <div class="field-label">Rotation <span id="count" aria-live="polite" data-limit="${MAX_TRACKED}"></span></div>
@@ -97,7 +87,7 @@ function renderSettingsPage(opts: {
           <select name="pinned">${order.map((key) => `<option value="${escapeHtml(key)}" ${prefs.pinned === key ? 'selected' : ''}>${escapeHtml(key.split(':')[1])}</option>`).join('')}</select>
         </label>
         <div id="tracks"></div>
-        <p class="hint" id="duration"></p>
+        <p class="hint" id="priority-hint" hidden>Active flights have priority and may display more often.</p>
       </div>
       <div class="card">
         <div class="field-label">Display</div>
@@ -105,12 +95,6 @@ function renderSettingsPage(opts: {
           <label>Units<select name="units"><option value="imperial">Feet and mph</option><option value="metric" ${prefs.metric ? 'selected' : ''}>Meters and km/h</option></select></label>
           <label>Airport time<select name="clock"><option value="24">24-hour</option><option value="12" ${prefs.twelveHour ? 'selected' : ''}>12-hour</option></select></label>
         </div>
-        <p class="hint section-gap">
-          Live telemetry (speed, altitude, heading) may be unavailable for flights in areas with sparse ADS-B receiver coverage, such as over the Atlantic.
-        </p>
-        <p class="hint section-gap">
-          If a codeshare shows the wrong aircraft, try the operating airline’s flight number.
-        </p>
       </div>
 
       <button class="submit-btn" type="submit">Save settings</button>
@@ -119,8 +103,12 @@ function renderSettingsPage(opts: {
     ${backLink}
 
     <div class="footer">
-      <p>Data: <a href="https://aerodatabox.com" target="_blank">AeroDataBox</a>. Coverage is best for U.S., Canadian, and European flights. Data is sourced from global receivers and may be inconsistent at times.</p>
-      <p style="margin-top:6px;">Missing flight data? Email <a href="mailto:andrew@subtype.space">andrew@subtype.space</a></p>
+      <p>Data from <a href="https://aerodatabox.com" target="_blank" rel="noopener">AeroDataBox</a>. Best coverage in the U.S., Canada and Europe.</p>
+      <p style="margin-top:6px;">Live telemetry (speed, altitude, heading) may be unavailable for flights in areas with sparse ADS-B receiver coverage, such as over the Atlantic.</p>
+      <p style="margin-top:6px;">
+        Problems? <a href="mailto:andrew@subtype.space">andrew@subtype.space</a> ·
+        <a href="https://ko-fi.com/subtype" target="_blank" rel="noopener">Support this plugin on Ko-fi</a>
+      </p>
     </div>
   `
 
@@ -179,15 +167,12 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
     order: keys,
   }
 
-  const invalidFlights = flights.filter((f) => !FLIGHT_PATTERN.test(f))
-  const invalidTails = tails.filter((t) => !TAIL_PATTERN.test(t))
-  const error = invalidFlights.length
-    ? `Invalid flight number(s): ${invalidFlights.join(', ')}`
-    : invalidTails.length
-      ? `Invalid tail number(s): ${invalidTails.join(', ')}`
-      : flights.length + tails.length > MAX_TRACKED
-        ? `Maximum ${MAX_TRACKED} flights and tail numbers combined`
-        : null
+  const invalid = [...flights.filter((f) => !FLIGHT_PATTERN.test(f)), ...tails.filter((t) => !TAIL_PATTERN.test(t))]
+  const error = invalid.length
+    ? invalid.map((id) => `${id} is not a valid ICAO/IATA code or tail number.`).join('\n')
+    : flights.length + tails.length > MAX_TRACKED
+      ? `Maximum ${MAX_TRACKED}.`
+      : null
   if (error) {
     res
       .status(400)

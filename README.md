@@ -55,7 +55,7 @@ These are required if you are running TRMNL plugins (metro or flight tracker).
 
 ## Flight tracker
 
-Track up to 20 unique flight numbers and registrations combined. Settings support mixed ordering, removal, a pinned target, metric units and a 12-hour clock. Existing installations keep round-robin rotation, imperial units and a 24-hour clock. Rotation estimates assume a 15-minute device refresh. Actual timing depends on the device playlist.
+Track up to 20 unique flight numbers and registrations combined. Settings support mixed ordering, removal, a pinned target, metric units and a 12-hour clock. Existing installations keep round-robin rotation, imperial units and a 24-hour clock.
 
 Active rotation gives cached active, boarding or soon-departing flights twice the weight of other entries. A refresh looks up at most one target. Airport clocks use local dates, with a signed day offset for arrivals. Gate, terminal and baggage details depend on provider coverage. If a refresh fails, the display can show labeled last known data for up to an hour after cache expiry.
 

@@ -1,76 +1,136 @@
 {
   const form = document.querySelector('form')
-  const { flightNumbers, tailNumbers, rotation, pinned, order } = form.elements
+  const { entry, flightNumbers, tailNumbers, rotation, pinned, order } = form.elements
   const count = document.querySelector('#count')
+  const pills = document.querySelector('#pills')
   const tracks = document.querySelector('#tracks')
-  const duration = document.querySelector('#duration')
-  const keys = (input, type) =>
-    input.value
-      .split(',')
-      .map((s) => s.replace(/\s+/g, '').toUpperCase())
-      .filter(Boolean)
-      .map((id) => type + ':' + id)
-  function redraw() {
-    const entries = [...new Set([...keys(flightNumbers, 'number'), ...keys(tailNumbers, 'reg')])]
-    const previous = order.value.split(',')
-    const rank = (key) => (previous.includes(key) ? previous.indexOf(key) : Infinity)
-    entries.sort((a, b) => rank(a) - rank(b))
-    order.value = entries.join(',')
-    const selected = pinned.value
-    pinned.replaceChildren()
-    tracks.replaceChildren()
-    const n = entries.length
-    count.textContent = n + ' / ' + count.dataset.limit
-    count.classList.toggle('error', n > Number(count.dataset.limit))
-    document.querySelector('#pin').hidden = rotation.value !== 'pin' || !n
-    const minutes = n * 15
-    duration.textContent = !n
-      ? 'Add a flight or registration above.'
-      : rotation.value === 'pin'
-        ? 'Only the pinned flight appears until you change this setting.'
-        : rotation.value === 'active'
-          ? 'Active and soon-departing flights get extra turns as data becomes available. Other flights still rotate.'
-          : 'At 15 minutes per refresh, each flight appears every ' +
-            (minutes >= 60 ? Math.floor(minutes / 60) + 'h' + (minutes % 60 ? ' ' : '') : '') +
-            (minutes % 60 ? (minutes % 60) + 'm' : '') +
-            '.'
-    entries.forEach((key, i) => {
-      const [type, id] = key.split(':')
-      const name = type === 'reg' ? 'Tail ' + id : id
-      pinned.add(new Option(name, key, false, key === selected))
-      const row = document.createElement('div')
-      row.className = 'track'
-      const label = document.createElement('strong')
-      label.textContent = name
-      row.append(label)
-      function button(text, action, disabled, move) {
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.textContent = text
-        button.setAttribute('aria-label', action + ' ' + name)
-        button.disabled = disabled
-        button.onclick = () => {
-          entries.splice(i, 1)
-          if (move) entries.splice(i + move, 0, key)
-          order.value = entries.join(',')
-          const values = (prefix) =>
-            entries
-              .filter((k) => k.startsWith(prefix))
-              .map((k) => k.split(':')[1])
-              .join(', ')
-          flightNumbers.value = values('number:')
-          tailNumbers.value = values('reg:')
-          redraw()
-          tracks.children[Math.min(i + move, entries.length - 1)]?.querySelector('button:enabled')?.focus()
-        }
-        row.append(button)
-      }
-      button('↑', 'Move up', !i, -1)
-      button('↓', 'Move down', i === n - 1, 1)
-      button('Remove', 'Remove', false, 0)
-      tracks.append(row)
-    })
+  const error = document.querySelector('#entry-error')
+  const limit = Number(count.dataset.limit)
+  let entries = order.value.split(',').filter(Boolean)
+
+  const idOf = (key) => key.slice(key.indexOf(':') + 1)
+
+  // Some US, Japanese and Korean tails also look like flight numbers (N12345 = "N1 2345"). Treat those as tails:
+  // a flight caught by this can still be entered with its ICAO code. US tails never start with N0, so N0 stays a flight.
+  function classify(id) {
+    if (/^(N[1-9][0-9]{0,4}|(JA|HL)[0-9]{4})$/.test(id)) return 'reg:' + id
+    // Two-character IATA or three-letter ICAO airline code, then the number.
+    if (/^([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])[0-9]{1,4}$/.test(id)) return 'number:' + id
+    // Tails need a dash or a digit (G-EUPO, N123AB), otherwise any short word would pass.
+    if (/^([A-Z0-9]{1,2}-[A-Z0-9]{2,5}|[A-Z]{1,2}[0-9][A-Z0-9]{1,4})$/.test(id)) return 'reg:' + id
+    return null
   }
-  for (const input of [flightNumbers, tailNumbers, rotation]) input.addEventListener('input', redraw)
+
+  // Invalid entries become red pills. They are never saved and block saving until removed.
+  let invalid = []
+
+  function showErrors(extra = '') {
+    const lines = invalid.map((id) => id + ' is not a valid ICAO/IATA code or tail number.')
+    if (extra) lines.push(extra)
+    error.textContent = lines.join('\n')
+    error.hidden = !lines.length
+  }
+
+  // Turn typed text into pills. Entries over the limit stay in the input.
+  function commit() {
+    const over = []
+    for (const raw of entry.value.split(/[,\n]/)) {
+      const id = raw.replace(/\s+/g, '').toUpperCase()
+      if (!id || invalid.includes(id) || entries.some((key) => idOf(key) === id)) continue
+      const key = classify(id)
+      if (!key) invalid.push(id)
+      else if (entries.length < limit) entries.push(key)
+      else over.push(id)
+    }
+    entry.value = over.join(', ')
+    showErrors(over.length ? 'Maximum ' + limit + '.' : '')
+    redraw()
+    return !over.length && !invalid.length
+  }
+
+  function button(text, label, onclick) {
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.textContent = text
+    el.setAttribute('aria-label', label)
+    el.onclick = onclick
+    return el
+  }
+
+  function redraw() {
+    const n = entries.length
+    const ids = (type) =>
+      entries
+        .filter((key) => key.startsWith(type))
+        .map(idOf)
+        .join(',')
+    order.value = entries.join(',')
+    flightNumbers.value = ids('number:')
+    tailNumbers.value = ids('reg:')
+    count.textContent = n + ' / ' + limit
+
+    const selected = pinned.value
+    pinned.replaceChildren(...entries.map((key) => new Option(idOf(key), key, false, key === selected)))
+    document.querySelector('#pin').hidden = rotation.value !== 'pin' || !n
+    document.querySelector('#priority-hint').hidden = rotation.value !== 'active'
+
+    const pill = (id, isInvalid) => {
+      const el = document.createElement('li')
+      el.classList.toggle('invalid', isInvalid)
+      el.append(
+        id,
+        button('×', 'Remove ' + id, () => {
+          entries = entries.filter((key) => idOf(key) !== id)
+          invalid = invalid.filter((other) => other !== id)
+          showErrors()
+          redraw()
+          entry.focus()
+        })
+      )
+      return el
+    }
+    pills.hidden = !n && !invalid.length
+    pills.replaceChildren(...entries.map((key) => pill(idOf(key), false)), ...invalid.map((id) => pill(id, true)))
+
+    // Order only matters with something to reorder.
+    tracks.replaceChildren(
+      ...(n < 2 ? [] : entries).map((key, i) => {
+        const row = document.createElement('div')
+        row.className = 'track'
+        const label = document.createElement('strong')
+        label.textContent = idOf(key)
+        const move = (by) => () => {
+          entries.splice(i, 1)
+          entries.splice(i + by, 0, key)
+          redraw()
+          tracks.children[i + by].querySelector('button:enabled').focus()
+        }
+        const up = button('↑', 'Move up ' + idOf(key), move(-1))
+        const down = button('↓', 'Move down ' + idOf(key), move(1))
+        up.disabled = !i
+        down.disabled = i === n - 1
+        row.append(label, up, down)
+        return row
+      })
+    )
+  }
+
+  entry.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && entry.value.trim()) {
+      e.preventDefault()
+      commit()
+    }
+  })
+  // Mobile keyboards don't report the comma key reliably, so watch the text instead.
+  entry.addEventListener('input', () => {
+    if (entry.value.includes(',')) commit()
+  })
+  entry.addEventListener('change', commit)
+  form.addEventListener('submit', (e) => {
+    if (commit()) return
+    e.preventDefault()
+    entry.focus()
+  })
+  rotation.addEventListener('input', redraw)
   redraw()
 }
