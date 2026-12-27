@@ -40,7 +40,7 @@ The server (`src/server.ts`) is an Express REST API serving TRMNL e-ink plugins 
 - `src/utils/` - Shared utilities (logger, database, rate limiter)
 
 ### Database
-Uses better-sqlite3 for local persistence (SQLite). Database initialization and queries are in `src/utils/dbConnector.ts`. The DB path defaults to `./trmnl.sqlite` or can be set via `TRMNL_DB_PATH` env var.
+Uses better-sqlite3 for local persistence (SQLite). Database initialization and queries are in `src/utils/dbConnector.ts`. The DB path defaults to `./trmnl.sqlite` or can be set via `TRMNL_DB_PATH` env var. The database uses WAL mode. Recent writes stay in `trmnl.sqlite-wal`, so a file backup must include that file, or use `sqlite3 trmnl.sqlite ".backup backup.sqlite"`.
 
 ### Key Routes
 - `/health` - API health check
