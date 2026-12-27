@@ -21,7 +21,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
@@ -41,3 +41,26 @@ jobs:
 
       - name: Test
         run: npm test
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t subspace-trmnl:check .
+
+      # Startup creates the SQLite tables, so this fails if better-sqlite3 does not load in the image
+      - name: Start image and check that it is ready
+        run: |
+          docker run -d --name check -p 9595:9595 \
+            -e PUBLIC_BASE_URL=http://localhost:9595 \
+            -e TRMNL_CLIENT_ID=check -e TRMNL_CLIENT_SECRET=check -e WMATA_PRIMARY_KEY=check \
+            -e TRMNL_DB_PATH=/opt/api/subspace-db/trmnl.sqlite \
+            subspace-trmnl:check
+          # Stay below the rate limit of 10 requests per minute
+          curl --fail --silent --show-error --retry 7 --retry-delay 2 --retry-all-errors http://localhost:9595/health/ready
+
+      - name: Show container logs
+        if: always()
+        run: docker logs check

@@ -8,14 +8,19 @@ function shouldLog(level: LogLevel): boolean {
   return LOG_LEVELS.indexOf(level) <= LOG_LEVELS.indexOf(CURRENT_LOG_LEVEL)
 }
 
+// Formatters are slow to create, so make them one time and not for each line
+const dateFormat = new Intl.DateTimeFormat('en-CA') // use ISO
+const timeFormat = new Intl.DateTimeFormat('en-US', {
+  hour12: false,
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+
 function formatMessage(level: LogLevel, args: unknown[]): unknown[] {
-  const date = new Date().toLocaleDateString('en-CA') // use ISO
-  const time = new Date().toLocaleTimeString('en-US', {
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
+  const now = new Date()
+  const date = dateFormat.format(now)
+  const time = timeFormat.format(now)
   const colorCodes: Record<LogLevel, string> = {
     error: '\x1b[31m', // Red
     warn: '\x1b[33m', // Yellow

@@ -1,4 +1,4 @@
-FROM node:22.22 AS base
+FROM node:24.24-slim AS base
 
 USER node
 WORKDIR /opt/api
