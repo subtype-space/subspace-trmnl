@@ -191,6 +191,16 @@ it('bases the preflight verdict on departure and the airborne verdict on arrival
   expect(buildFlightDisplayData({ ...flight, arrival }).delayString).toBe('Delayed')
   expect(buildFlightDisplayData({ ...flight, arrival, status: 'EnRoute' }).delayString).toBe('On time')
 })
+it('shows a countdown only while waiting to depart or in flight', () => {
+  const render = (status: AeroFlightContract['status']) =>
+    renderMarkup(buildFlightDisplayData({ ...flight, location: undefined, status }), 'full', 'https://example.org')
+  expect(render('Expected')).toContain('DEPARTS IN')
+  expect(render('Unknown')).not.toMatch(/ARRIVING IN|DEPARTS IN/)
+  // Past the departure time
+  vi.advanceTimersByTime(65 * minute)
+  for (const status of ['Expected', 'Unknown'] as const) expect(render(status)).not.toMatch(/ARRIVING IN|DEPARTS IN/)
+  expect(render('EnRoute')).toContain('ARRIVING IN')
+})
 it('keeps a positive countdown for the final seconds before departure', () => {
   vi.advanceTimersByTime(50 * minute - 10000)
   const data = buildFlightDisplayData(flight)
