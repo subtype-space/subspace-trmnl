@@ -371,7 +371,8 @@ export function buildFlightDisplayData(
     schedEta,
     delayMin: suspended ? null : delayMin,
     minsToDeparture: suspended || isActive || landed ? null : minsToDeparture,
-    minsRemaining: suspended ? null : minsRemaining,
+    // Null unless the flight is in the air or landed, which hides the arrival countdown.
+    minsRemaining: isActive || landed ? minsRemaining : null,
     estimatedProgress,
     progressPct,
     lastUpdated,
