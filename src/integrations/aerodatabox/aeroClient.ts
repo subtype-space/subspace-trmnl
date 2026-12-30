@@ -181,7 +181,7 @@ export class AeroClient {
       try {
         res = await fetch(url, {
           headers: this.provider.headers(this.apiKey),
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(3000),
         })
       } catch (err) {
         logger.warn(`[AERO] Flight lookup failed for ${flightNumber}: ${String(err)}`)
