@@ -63,7 +63,7 @@ export class AdsbClient {
     if (Date.now() < this.blockedUntil) throw new Error('adsb.lol quota reached')
     const res = await fetch(`https://api.adsb.lol/v2/point/${lat}/${lon}/${RADIUS_NM}`, {
       headers: this.apiKey ? { 'x-api-key': this.apiKey } : {},
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(3000),
     })
     if (res.status === 429) {
       const seconds = Number(res.headers.get('retry-after')) || 60

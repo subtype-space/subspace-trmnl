@@ -276,3 +276,20 @@ it.each([undefined, 'invalid', '2026-05-02 05:49Z', '2026-05-02 06:05Z'])(
     expect(data.status).toBe('Likely Arrived')
   }
 )
+
+// AeroDataBox sends both forms. Without the Z, Date would use the server timezone.
+it.each(['2026-05-02 05:54', '2026-05-02 05:54Z'])('reads position time %s as UTC on a New York server', (reportedAtUtc) => {
+  vi.stubEnv('TZ', 'America/New_York')
+  try {
+    expect(new Date().getTimezoneOffset()).toBe(240)
+    vi.setSystemTime(new Date('2026-05-02T06:00Z'))
+    const data = buildFlightDisplayData({
+      ...flight,
+      status: 'EnRoute',
+      location: { lat: 1, lon: 1, altitude: { feet: 35000 }, reportedAtUtc },
+    })
+    expect(data).toMatchObject({ status: 'Cruising', altitudeFt: '35,000', lastUpdated: '6m ago' })
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})

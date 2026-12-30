@@ -202,6 +202,16 @@ it('gives its turn to a saved flight when nothing is overhead or adsb.lol is dow
   expect(await turns(4)).not.toContain('nearby')
 })
 
+it('keeps picking until it reaches a saved flight when the overhead turn repeats', async () => {
+  await save({ flight_numbers: 'UA1' })
+  aircraft = []
+  const { NEARBY, Rotation, targetsFor } = await import('../../../src/integrations/aerodatabox/rotation.js')
+  const pick = vi.spyOn(Rotation.prototype, 'pick')
+  pick.mockReturnValueOnce(NEARBY).mockReturnValueOnce(NEARBY).mockReturnValueOnce(targetsFor('UA1', '')[0])
+  await markup()
+  expect(aeroCalls()).toEqual([expect.stringContaining('/flights/number/UA1?')])
+})
+
 // Both APIs can run out of quota. `status` is what each host answers.
 const limit = (status: { adsb: number; aero: number }) =>
   fetchMock.mockImplementation(async (url) => {
