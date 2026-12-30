@@ -149,8 +149,10 @@ function localDay(point: AeroDepartureArrival) {
 }
 
 // Parse UTC time string from API (handles "2026-02-11 08:28Z" format with space instead of T)
+// AeroDataBox sometimes omits the Z from location.reportedAtUtc. Without it, Date uses the server timezone.
 function parseUtcMs(utcStr: string): number {
-  return new Date(utcStr.replace(' ', 'T')).getTime()
+  const iso = utcStr.replace(' ', 'T')
+  return new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : iso + 'Z').getTime()
 }
 
 // Delay in minutes vs the scheduled time for a departure/arrival
