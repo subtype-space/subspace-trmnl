@@ -147,8 +147,9 @@ export const flightMarkupController: RequestHandler = async (req, res) => {
       send(null, message)
       return
     }
-    // Nothing to show, so give this turn to the next saved flight
-    target = pick()
+    // Nothing to show, so give this turn to the next saved flight.
+    // In 'active' mode the closest flight can win twice in a row when saved flights lose priority.
+    while (target === NEARBY) target = pick()
   }
   const { searchBy, id: flightNumber } = target
   const airlineCode = searchBy === 'number' ? flightNumber.replace(/\d+$/, '') : ''
