@@ -292,7 +292,10 @@ export function buildFlightDisplayData(
     unconfirmed || status === 'Delayed' || suspended || (likelyArrived && !flight.arrival.runwayTime)
       ? null
       : formatDelayString(awaitingDeparture ? depDelayMin : delayMin)
-  const minsRemaining = arrivalMs != null ? Math.round((arrivalMs - Date.now()) / 60_000) : null
+  const minsToEta = arrivalMs != null ? Math.round((arrivalMs - Date.now()) / 60_000) : null
+  // A plane that still climbs or cruises after its ETA shows that the ETA is wrong.
+  const wrongEta = minsToEta != null && minsToEta <= 0 && ['Climbing', 'Cruising'].includes(status)
+  const minsRemaining = wrongEta ? null : minsToEta
 
   // Last updated — prefer location reportedAtUtc (live telemetry) over flight-level lastUpdatedUtc
   let lastUpdated = '--'
@@ -340,9 +343,7 @@ export function buildFlightDisplayData(
   const route = from && to && !suspended ? { from, to, plane } : undefined
 
   const approaching =
-    flight.status === 'Approaching' ||
-    status === 'Descending' ||
-    (isActive && minsRemaining != null && minsRemaining >= 0 && minsRemaining <= 30)
+    flight.status === 'Approaching' || status === 'Descending' || (isActive && minsRemaining != null && minsRemaining <= 30)
   const airportInfo: string[] = []
   if (!suspended) {
     const point = landed || approaching ? flight.arrival : awaitingDeparture ? flight.departure : undefined
