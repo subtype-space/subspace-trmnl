@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { buildGlobeSvg } from '../../../src/integrations/aerodatabox/globe.js'
 import { renderMarkup } from '../../../src/integrations/aerodatabox/renderer.js'
 import type { FlightDisplayData } from '../../../src/types/aerodatabox/types.js'
 
@@ -347,4 +348,13 @@ describe('renderMarkup', () => {
     const noCountdown = renderMarkup({ ...arrived, minsRemaining: null }, 'full', 'https://example.com')
     expect(noCountdown).toContain('class="info-value">14:54<')
   })
+})
+
+it('the globe view does not move with the reported plane position', () => {
+  const from = { lat: 40.64, lon: -73.78 }
+  const to = { lat: 1.36, lon: 103.99 }
+  const airports = (plane?: { lat: number; lon: number }) =>
+    buildGlobeSvg({ from, to, plane }, { from: 'JFK', to: 'SIN', progressPct: 5 })?.match(/<circle [^>]*>/g)
+  expect(airports()).toHaveLength(2)
+  expect(airports({ lat: 48.2, lon: -73.3 })).toEqual(airports())
 })

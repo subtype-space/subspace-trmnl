@@ -108,7 +108,7 @@ function showsCoast(camera: Camera): boolean {
 
 // The lowest camera that shows the whole route. It goes higher when there is no coastline near the route.
 function fitCamera(route: Vec[]): Camera | null {
-  const mid = route[Math.floor(route.length / 2)]
+  const mid = route[20]
   const ends = [route[0], route[40]]
   const samples = route.filter((_, i) => i % 5 === 0)
   const length = angleBetween(ends[0], ends[1])
