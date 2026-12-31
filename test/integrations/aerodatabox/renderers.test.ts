@@ -151,10 +151,8 @@ describe('renderMarkup', () => {
       expect(render({}, 'half_horizontal')).not.toContain('class="globe-svg"')
     })
 
-    it('shows a map with borders on shorter routes', () => {
-      const borders = 'fill="none" stroke="white" stroke-width="2.5"'
-      expect(render({ route: { from: BOS, to: JFK } })).toContain(borders)
-      expect(render({})).not.toContain(borders)
+    it('also replaces the arc on short routes', () => {
+      expect(render({ route: { from: BOS, to: JFK } })).toContain('class="globe-svg"')
     })
 
     it('keeps the arc when the route is tiny or unknown, or progress is unknown', () => {

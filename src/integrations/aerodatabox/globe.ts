@@ -1,5 +1,5 @@
 import type { FlightDisplayData } from '../../types/aerodatabox/types.js'
-import { BORDERS, LAND } from './land.js'
+import { LAND } from './land.js'
 import { planeArcPath } from './formatters.js'
 
 type Vec = [number, number, number]
@@ -34,26 +34,21 @@ function slerp(a: Vec, b: Vec, t: number): Vec {
 const greatCircle = (a: Vec, b: Vec) => Array.from({ length: 41 }, (_, i) => slerp(a, b, i / 40))
 
 // Long edges are split so that they follow the curve of the globe.
-function decode(data: string, closed: boolean): Vec[][] {
-  return data.split(';').map((line) => {
-    let lon = 0
-    let lat = 0
-    const points = line.split(' ').map((step) => {
-      const [dLon, dLat] = step.split(',').map(Number)
-      lon += dLon
-      lat += dLat
-      return toVec(lat / 50, lon / 50)
-    })
-    return points.flatMap((p, i) => {
-      const next = points[i + 1] ?? (closed ? points[0] : p)
-      const steps = Math.ceil(angleBetween(p, next) / (2 * RAD)) || 1
-      return Array.from({ length: steps }, (_, j) => slerp(p, next, j / steps))
-    })
+const LAND_RINGS: Vec[][] = LAND.split(';').map((line) => {
+  let lon = 0
+  let lat = 0
+  const points = line.split(' ').map((step) => {
+    const [dLon, dLat] = step.split(',').map(Number)
+    lon += dLon
+    lat += dLat
+    return toVec(lat / 50, lon / 50)
   })
-}
-
-const LAND_RINGS = decode(LAND, true)
-const BORDER_LINES = decode(BORDERS, false)
+  return points.flatMap((p, i) => {
+    const next = points[(i + 1) % points.length]
+    const steps = Math.ceil(angleBetween(p, next) / (2 * RAD)) || 1
+    return Array.from({ length: steps }, (_, j) => slerp(p, next, j / steps))
+  })
+})
 
 type View = { r: number; cy: number; project: (v: Vec) => Pt }
 
@@ -238,14 +233,6 @@ export function buildGlobeSvg(
       <clipPath id="globe-frame"><circle cx="${W / 2}" cy="${Math.round(frameR + 4)}" r="${Math.round(frameR)}" /></clipPath>
       <g clip-path="url(#globe-frame)" stroke-linejoin="round">
         <path d="${landPath(view, isMap ? 3 : 4)}" fill="#c4c4c4" stroke="#777" stroke-width="1.5" fill-rule="evenodd" />
-        ${
-          isMap
-            ? `<path d="${BORDER_LINES.map((line) => line.map(project))
-                .filter((line) => line.every((p) => p.z > 0))
-                .map((line) => toPath(line, 4))
-                .join('')}" fill="none" stroke="white" stroke-width="2.5" />`
-            : ''
-        }
       </g>
       <circle cx="${W / 2}" cy="${Math.round(frameR + 4)}" r="${Math.round(frameR)}" fill="none" stroke="black" stroke-width="4" />
       <g fill="none" stroke-linecap="round" stroke-linejoin="round">
