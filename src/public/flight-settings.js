@@ -16,6 +16,7 @@
 
   // Some US, Japanese and Korean tails also look like flight numbers (N12345 = "N1 2345"). Treat those as tails:
   // a flight caught by this can still be entered with its ICAO code. US tails never start with N0, so N0 stays a flight.
+  // The server has a copy for when this script does not run: classifyEntry() in flightManageController.ts.
   function classify(id) {
     if (/^(N[1-9][0-9]{0,4}|(JA|HL)[0-9]{4})$/.test(id)) return 'reg:' + id
     // Two-character IATA or three-letter ICAO airline code, then the number.

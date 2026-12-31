@@ -43,3 +43,19 @@ export const logger = Object.fromEntries(
     },
   ])
 ) as Record<LogLevel, (...args: unknown[]) => void>
+
+const SECRET_PARAMS = new Set(['jwt', 'code'])
+
+// Mask secret query parameters before a URL goes in a log line. A parameter can hold a URL that has its own secrets,
+// for example installation_callback_url. The depth limit stops a hostile URL from nesting without end.
+export function redactUrl(url: string, depth = 3): string {
+  const query = url.indexOf('?')
+  // A query that is still encoded cannot be read, so mask all of it
+  if (query < 0) return /%(25)*3F/i.test(url) ? 'REDACTED' : url
+  if (!depth) return 'REDACTED'
+  const params = [...new URLSearchParams(url.slice(query + 1))].map(([key, value]) => [
+    key,
+    SECRET_PARAMS.has(key.toLowerCase()) ? 'REDACTED' : redactUrl(value, depth - 1),
+  ])
+  return `${url.slice(0, query)}?${new URLSearchParams(params)}`
+}

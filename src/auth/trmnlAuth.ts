@@ -7,7 +7,7 @@ import crypto from 'crypto'
 import * as jose from 'jose'
 import { Request, Response, NextFunction, RequestHandler } from 'express'
 import { config } from '../config.js'
-import { logger } from '../utils/logger.js'
+import { logger, redactUrl } from '../utils/logger.js'
 import { isKnownTokenHash, touchTrmnlToken, getUserUuidByTokenHash } from '../utils/dbConnector.js'
 
 let cachedIPs: Set<string> | null = null
@@ -24,12 +24,12 @@ const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex'
 // This is all middleware
 // Do not apply the same type of oauth here
 export const requireTrmnlAuth: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
-  logger.info(`[AUTH] TRMNL Auth MW - checking for TRMNL credentials - ${req.originalUrl}`)
+  logger.info(`[AUTH] TRMNL Auth MW - checking for TRMNL credentials - ${redactUrl(req.originalUrl)}`)
 
   const auth = req.headers.authorization
   if (!auth || typeof auth !== 'string' || !auth.toLowerCase().startsWith('bearer ')) {
     logger.warn(
-      `[AUTH] - TRMNL No auth header detected or is invalid - ${req.originalUrl} - user_uuid: ${readUuid(req) ?? 'none'}`
+      `[AUTH] - TRMNL No auth header detected or is invalid - ${redactUrl(req.originalUrl)} - user_uuid: ${readUuid(req) ?? 'none'}`
     )
     res.status(401).json({error: 'Unauthorized', message: 'Missing authorization'})
     return
@@ -41,7 +41,7 @@ export const requireTrmnlAuth: RequestHandler = async (req: Request, res: Respon
   const tokenHash = sha256(auth.slice(7).trim())
 
   if (!(await isKnownTokenHash(tokenHash))) {
-    logger.warn(`[AUTH] Unrecognized TRMNL token hash - ${req.originalUrl}`)
+    logger.warn(`[AUTH] Unrecognized TRMNL token hash - ${redactUrl(req.originalUrl)}`)
     logger.debug(tokenHash)
     res.status(401).json({ error: 'Unauthorized', message: 'Access Denied'})
     return
@@ -69,14 +69,14 @@ export const requireTrmnlUuidMatch: RequestHandler = async (req: Request, res: R
   // tokenHash "should" be the access token we get from TRMNL that gets hashed - it gets binded to a UUID
   const tokenHash = (req as any).trmnl?.tokenHash as string | undefined
   if (!tokenHash) {
-    logger.warn(`[AUTH] No token provided - ${req.originalUrl}`)
+    logger.warn(`[AUTH] No token provided - ${redactUrl(req.originalUrl)}`)
     res.status(401).json({ error: 'Unauthorized', message: 'missing trmnl auth context' })
     return
   }
 
   const uuid = readUuid(req)
   if (!uuid) {
-    logger.warn(`[AUTH] Missing UUID - ${req.originalUrl}`)
+    logger.warn(`[AUTH] Missing UUID - ${redactUrl(req.originalUrl)}`)
     res.status(400).json({ error: 'Bad Request', message: 'missing uuid' })
     return
   }
@@ -84,14 +84,14 @@ export const requireTrmnlUuidMatch: RequestHandler = async (req: Request, res: R
   const bound = await getUserUuidByTokenHash(tokenHash)
   if (!bound) {
     // IMPORTANT: do not bind here; install_success is the place to bind.
-    logger.warn(`[AUTH] UUID not bound - ${req.originalUrl}`)
+    logger.warn(`[AUTH] UUID not bound - ${redactUrl(req.originalUrl)}`)
     res.status(401).json({ error: 'Unauthorized', message: 'uuid_not_bound' })
     return
   }
 
   if (bound !== uuid) {
     logger.warn(
-      `[AUTH] token/uuid mismatch for ${tokenHash} - bound=${bound} presented=${uuid} - ${req.originalUrl}`
+      `[AUTH] token/uuid mismatch for ${tokenHash} - bound=${bound} presented=${uuid} - ${redactUrl(req.originalUrl)}`
     )
     res.status(401).json({ error: 'Unauthorized', message: 'Unauthorized access' })
     return

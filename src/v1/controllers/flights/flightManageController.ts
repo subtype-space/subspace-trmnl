@@ -9,6 +9,14 @@ import { wrapSettingsPage } from '../../../utils/settingsLayout.js'
 const FLIGHT_PATTERN = /^[A-Z0-9]{2,3}\d{1,4}$/
 const TAIL_PATTERN = /^[A-Z0-9]{1,2}-?[A-Z0-9]{1,5}$/
 
+// Same rules as classify() in public/flight-settings.js. A test makes sure that the two agree.
+export function classifyEntry(id: string): 'number' | 'reg' | null {
+  if (/^(N[1-9][0-9]{0,4}|(JA|HL)[0-9]{4})$/.test(id)) return 'reg'
+  if (/^([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])[0-9]{1,4}$/.test(id)) return 'number'
+  if (/^([A-Z0-9]{1,2}-[A-Z0-9]{2,5}|[A-Z]{1,2}[0-9][A-Z0-9]{1,4})$/.test(id)) return 'reg'
+  return null
+}
+
 // "38.95, -77.46" to coordinates, rounded to about 1 km. Null if invalid.
 function parseLocation(raw: unknown): FlightPreferences['location'] | null {
   const match = typeof raw === 'string' && raw.trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/)
@@ -25,6 +33,7 @@ function renderSettingsPage(opts: {
   tailNumbers: string
   pluginSettingId?: number | null
   error?: string
+  entry?: string // rejected flight text, shown again with an error
   locationInput?: string // rejected location text, shown again with an error
   preferences?: FlightPreferences
   saved?: boolean
@@ -32,14 +41,18 @@ function renderSettingsPage(opts: {
   const safeUuid = escapeHtml(opts.uuid)
   const safeJwt = escapeHtml(opts.jwt)
 
-  const successHtml = opts.saved ? `<p class="success">Settings saved.</p>` : ''
-
   const backLink = opts.pluginSettingId
     ? `<a class="back-link" href="https://trmnl.com/plugin_settings/${opts.pluginSettingId}/edit?force_refresh=true">← Back to TRMNL</a>`
     : ''
 
   const prefs = opts.preferences ?? {}
   const keys = targetsFor(opts.flightNumbers, opts.tailNumbers).map((t) => t.key)
+  const configured = keys.length > 0 || prefs.nearby
+  const savedHtml = !opts.saved
+    ? ''
+    : configured
+      ? `<p class="success">Settings saved.</p>`
+      : `<p class="error">No flights added yet. Enter a flight or tail number above, then save.</p>`
   const body = `
     <style>
       label.field-label { display:block; }
@@ -79,6 +92,7 @@ function renderSettingsPage(opts: {
         <input
           type="text"
           id="entry" name="entry"
+          value="${escapeHtml(opts.entry ?? '')}"
           placeholder="UA804, DAL123, N12345"
           autocomplete="off"
           autocorrect="off"
@@ -89,7 +103,7 @@ function renderSettingsPage(opts: {
         <input type="hidden" name="flightNumbers" value="${escapeHtml(opts.flightNumbers)}"/>
         <input type="hidden" name="tailNumbers" value="${escapeHtml(opts.tailNumbers)}"/>
         <p class="error" id="entry-error" role="alert" ${opts.error ? '' : 'hidden'}>${escapeHtml(opts.error ?? '')}</p>
-        ${successHtml}
+        ${savedHtml}
       </div>
       <div class="card">
         <div class="field-label">Closest flight overhead</div>
@@ -184,17 +198,27 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
 
   const jwt = req.body?.jwt ?? ''
 
-  logger.info('[AERO] Saving user flight settings')
   const rawFlights = typeof req.body?.flightNumbers === 'string' ? req.body.flightNumbers : ''
   const rawTails = typeof req.body?.tailNumbers === 'string' ? req.body.tailNumbers : ''
   const flights = parseList(rawFlights)
   const tails = parseList(rawTails)
 
+  // flight-settings.js moves typed text into the two fields above. Text left here means that the script did not run.
+  const entry = typeof req.body?.entry === 'string' ? req.body.entry.trim() : ''
+  const badEntries: string[] = []
+  for (const id of parseList(entry.replace(/\n/g, ','))) {
+    if (flights.includes(id) || tails.includes(id)) continue
+    const type = classifyEntry(id)
+    ;(type === 'number' ? flights : type === 'reg' ? tails : badEntries).push(id)
+  }
+  const flightNumbers = flights.join(',')
+  const tailNumbers = tails.join(',')
+
   const settings = await getFlightSettingsByUuid(uuid)
 
   const nearby = req.body.nearby === '1'
   const location = parseLocation(req.body.location)
-  const keys = targetsFor(rawFlights, rawTails).map((t) => t.key)
+  const keys = targetsFor(flightNumbers, tailNumbers).map((t) => t.key)
   const preferences: FlightPreferences = {
     metric: req.body.units === 'metric',
     twelveHour: req.body.clock === '12',
@@ -204,14 +228,22 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
     location: location ?? undefined,
   }
 
-  const invalid = [...flights.filter((f) => !FLIGHT_PATTERN.test(f)), ...tails.filter((t) => !TAIL_PATTERN.test(t))]
+  const invalid = [
+    ...flights.filter((f) => !FLIGHT_PATTERN.test(f)),
+    ...tails.filter((t) => !TAIL_PATTERN.test(t)),
+    ...badEntries,
+  ]
   const error = invalid.length
     ? invalid.map((id) => `${id} is not a valid ICAO/IATA code or tail number.`).join('\n')
     : flights.length + tails.length > MAX_TRACKED
       ? `Maximum ${MAX_TRACKED}.`
       : null
   const badLocation = !location && (nearby || !!req.body.location?.trim?.())
-  if (error || badLocation) {
+  const rejected = !!error || badLocation
+  logger.info(
+    `[AERO] ${rejected ? 'Rejected' : 'Saving'} user flight settings: flights=${flights.length} tails=${tails.length} nearby=${nearby ? 'on' : 'off'} leftoverEntry=${entry ? 'yes' : 'no'}`
+  )
+  if (rejected) {
     res
       .status(400)
       .type('text/html')
@@ -224,14 +256,13 @@ export const flightManagePostController: RequestHandler = async (req, res) => {
           pluginSettingId: settings?.plugin_setting_id,
           preferences,
           error: error ?? undefined,
+          entry,
           locationInput: badLocation ? String(req.body.location ?? '') : undefined,
         })
       )
     return
   }
 
-  const flightNumbers = flights.join(',')
-  const tailNumbers = tails.join(',')
   logger.debug(`[AERO] ${uuid} updated flights to ${flightNumbers}, tails to ${tailNumbers}`)
 
   await upsertFlightSettings({ user_uuid: uuid, flight_numbers: flightNumbers, tail_numbers: tailNumbers, preferences })

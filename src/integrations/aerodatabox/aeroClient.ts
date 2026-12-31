@@ -184,7 +184,7 @@ export class AeroClient {
           signal: AbortSignal.timeout(3000),
         })
       } catch (err) {
-        logger.warn(`[AERO] Flight lookup failed for ${flightNumber}: ${String(err)}`)
+        logger.warn(`[AERO] Flight lookup failed for ${searchBy} ${flightNumber}: ${String(err)}`)
         throw err
       }
 
@@ -194,7 +194,7 @@ export class AeroClient {
       }
 
       if (!res.ok) {
-        logger.warn(`[AERO] Flight lookup failed: ${res.status} ${res.statusText}`)
+        logger.warn(`[AERO] Flight lookup failed for ${searchBy} ${flightNumber}: ${res.status} ${res.statusText}`)
         throw new Error(`Flight lookup failed: ${res.status} ${res.statusText}`)
       }
 
