@@ -185,16 +185,14 @@ export function renderMarkup(
   .arc-svg { flex: 1 1 0; min-width: 0; height: auto; display: block; overflow: visible; }
   .view--full .flight-card--globe { justify-content: flex-start; padding: ${s(8)} ${s(40)} ${s(6)}; }
   .screen--lg .view--full .flight-card--globe { padding: ${s(24)} ${s(40)} ${s(16)}; }
-  .globe-svg { display: block; flex: none; width: calc(100% + ${s(80)}); margin: ${s(4)} calc(${s(40)} * -1) calc(${s(12)} * -1); overflow: visible; }
+  .view--full:has(.globe-svg), .view--full:has(.globe-svg) :is(.layout, .columns) { overflow: visible; }
+  .globe-svg { display: block; flex: none; width: calc(100% + ${s(80)}); margin: ${s(4)} calc(${s(40)} * -1) calc(${s(20)} * -1); overflow: visible; }
   .globe-card { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; box-sizing: border-box; margin: auto calc(${s(24)} * -1) 0; padding: ${s(10)} ${s(18)} ${s(8)}; background: white; border: ${s(2)} solid black; border-radius: ${s(14)}; white-space: nowrap; }
   .globe-end--arr { text-align: right; }
-  .globe-line { display: flex; align-items: baseline; gap: ${s(8)}; line-height: 1; }
-  .globe-end--arr .globe-line { justify-content: flex-end; }
-  .globe-code { font-size: ${s(32)}; font-weight: 800; }
-  .globe-time { font-size: ${s(25)}; font-weight: 700; }
-  .globe-card--12h .globe-time { font-size: ${s(21)}; }
-  .globe-deviation { font-size: ${s(15)}; font-weight: 500; margin-top: ${s(4)}; }
-  .globe-delta { font-weight: 700; }
+  .globe-code { font-size: ${s(30)}; font-weight: 800; line-height: 1; }
+  .globe-time { display: block; font-size: ${s(26)}; font-weight: 700; line-height: 1.1; }
+  .globe-time sup { line-height: 0; }
+  .globe-deviation { font-size: ${s(15)}; font-weight: 500; line-height: 1.2; }
   .globe-center { text-align: center; }
   .globe-label { font-size: ${s(14)}; font-weight: 700; letter-spacing: 1.5px; line-height: 1.2; }
   .globe-value { font-size: ${s(30)}; font-weight: 800; line-height: 1.1; }
@@ -297,7 +295,7 @@ export function renderMarkup(
 }
 
 function airportTime(f: FlightDisplayData, arrival: boolean, prefix: 'arc' | 'route' | 'globe') {
-  const zone = arrival ? f.arrZone : f.depZone
+  const zone = prefix !== 'globe' && (arrival ? f.arrZone : f.depZone)
   const offset = arrival && f.dayOffset ? `<sup>${f.dayOffset > 0 ? '+' : ''}${f.dayOffset}</sup>` : ''
   const clock = escapeHtml(arrival ? f.eta : f.depTime)
   return (
@@ -323,17 +321,16 @@ function globeHtml(f: FlightDisplayData): string | null {
 
   const end = (arrival: boolean) => {
     const dev = arrival ? deviation(f.delayMin, f.schedEta) : deviation(f.depDelayMin, f.schedDep)
-    const code = `<span class="globe-code">${escapeHtml((arrival ? f.arrAirport : f.depAirport) || '---')}</span>`
-    const time = airportTime(f, arrival, 'globe')
     return `<div class="globe-end${arrival ? ' globe-end--arr' : ''}">
-        <div class="globe-line">${arrival ? time + code : code + time}</div>
-        ${dev ? `<div class="globe-deviation"><span class="globe-delta">${dev.delta}</span> ${dev.sched}</div>` : ''}
+        <div class="globe-code">${escapeHtml((arrival ? f.arrAirport : f.depAirport) || '---')}</div>
+        ${airportTime(f, arrival, 'globe')}
+        ${dev ? `<div class="globe-deviation"><b>${dev.delta}</b> ${dev.sched}</div>` : ''}
       </div>`
   }
   const primary = progressItem(f)
   const telemetry = telemetryParts(f, false)
   return `${svg}
-    <div class="globe-card${/[AP]M$/.test(f.depTime + f.eta) ? ' globe-card--12h' : ''}">
+    <div class="globe-card">
       ${end(false)}
       <div class="globe-center">
         ${primary ? `<div class="globe-label">${primary.label}</div><div class="globe-value">${primary.value}</div>` : ''}

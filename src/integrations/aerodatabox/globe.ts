@@ -94,7 +94,7 @@ function makeCamera(mid: Vec, height: number, share: number, midY: number, roll:
 
 const ROLLS = [0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75, 90]
 
-const inBand = (p: Pt) => p.x >= 170 && p.x <= W - 170 && p.y >= 40 && p.y <= H - 25
+const inBand = (p: Pt) => p.x >= 170 && p.x <= W - 170 && p.y >= 40 && p.y <= H - 35
 
 function showsCoast(camera: Camera): boolean {
   let count = 0
