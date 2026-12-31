@@ -95,6 +95,8 @@ export type CacheEntry = {
   restricted?: boolean // AeroDataBox answered 451
 }
 
+export type LatLon = { lat: number; lon: number }
+
 export type FlightDisplayData = {
   flightIata: string
   airlineIata: string
@@ -116,6 +118,7 @@ export type FlightDisplayData = {
   minsToDeparture: number | null // minutes until departure (from "now"); null if unknown, <=0 if departed
   minsRemaining: number | null // minutes until arrival (from "now"); null if unknown, <=0 if past
   estimatedProgress?: boolean
+  route?: { from: LatLon; to: LatLon; plane?: LatLon } // plane is set only for a reported position
   progressPct: number | null // 0-100, null if unknown
   lastUpdated: string // relative staleness (e.g. "just now", "32m ago", "2h ago", "yesterday")
   depZone?: string

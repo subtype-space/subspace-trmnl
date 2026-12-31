@@ -259,6 +259,7 @@ it('keeps recent airborne positions ahead of a stale ETA and an upcoming leg', a
   expect(chosen?.status).toBe('EnRoute')
   const data = buildFlightDisplayData(current)
   expect(data).toMatchObject({ status: 'Cruising', estimatedProgress: false, progressPct: 80, airportInfo: [] })
+  expect(data.route).toMatchObject({ from: { lon: 0 }, to: { lon: 10 }, plane: { lat: 0, lon: 8 } })
   expect(renderMarkup(data, 'full', 'https://example.org')).toContain('>80%</text>')
   expect(buildFlightDisplayData({ ...current, status: 'Arrived' }).status).toBe('Arrived')
   expect(buildFlightDisplayData({ ...current, status: 'Canceled' }).status).toBe('Canceled')

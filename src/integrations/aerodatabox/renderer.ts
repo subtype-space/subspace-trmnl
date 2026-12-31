@@ -1,6 +1,7 @@
 import type { FlightDisplayData } from '../../types/aerodatabox/types.js'
 import type { MarkupVariant } from '../../types/trmnl/types.js'
 import escapeHtml from 'escape-html'
+import { buildGlobeSvg } from './globe.js'
 import { buildArcSvg, formatDuration, planeSvg, AIRLINE_NAMES } from './formatters.js'
 
 // Airline logo banners are static and long-cached (see server.ts maxAge). The caller
@@ -182,6 +183,20 @@ export function renderMarkup(
   .arc-delta { font-size: ${s(15)}; font-weight: 700; margin-top: ${s(2)}; white-space: nowrap; }
   .arc-sched { font-size: ${s(13)}; font-weight: 600; white-space: nowrap; }
   .arc-svg { flex: 1 1 0; min-width: 0; height: auto; display: block; overflow: visible; }
+  .view--full .flight-card--globe { justify-content: flex-start; padding: ${s(8)} ${s(40)} ${s(6)}; }
+  .screen--lg .view--full .flight-card--globe { padding: ${s(24)} ${s(40)} ${s(16)}; }
+  .view--full:has(.globe-svg), .view--full:has(.globe-svg) :is(.layout, .columns) { overflow: visible; }
+  .globe-svg { display: block; flex: none; width: calc(100% + ${s(80)}); margin: ${s(4)} calc(${s(40)} * -1) calc(${s(20)} * -1); overflow: visible; }
+  .globe-card { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; box-sizing: border-box; margin: auto calc(${s(24)} * -1) 0; padding: ${s(10)} ${s(18)} ${s(8)}; background: white; border: ${s(2)} solid black; border-radius: ${s(14)}; white-space: nowrap; }
+  .globe-end--arr { text-align: right; }
+  .globe-code { font-size: ${s(30)}; font-weight: 800; line-height: 1; }
+  .globe-time { display: block; font-size: ${s(26)}; font-weight: 700; line-height: 1.1; }
+  .globe-time sup { line-height: 0; }
+  .globe-deviation { font-size: ${s(15)}; font-weight: 500; line-height: 1.2; }
+  .globe-center { text-align: center; }
+  .globe-label { font-size: ${s(14)}; font-weight: 700; letter-spacing: 1.5px; line-height: 1.2; }
+  .globe-value { font-size: ${s(30)}; font-weight: 800; line-height: 1.1; }
+  .globe-telemetry { display: flex; justify-content: center; gap: ${s(14)}; font-size: ${s(16)}; font-weight: 500; margin-top: ${s(2)}; }
   .flight-info { display: flex; align-items: baseline; justify-content: space-between; gap: ${s(16)}; width: 100%; }
   .info-primary { display: flex; align-items: baseline; gap: ${s(10)}; }
   .info-primary--past .info-label { font-size: ${s(13)}; }
@@ -279,8 +294,8 @@ export function renderMarkup(
 `.trim()
 }
 
-function airportTime(f: FlightDisplayData, arrival: boolean, prefix: 'arc' | 'route') {
-  const zone = arrival ? f.arrZone : f.depZone
+function airportTime(f: FlightDisplayData, arrival: boolean, prefix: 'arc' | 'route' | 'globe') {
+  const zone = prefix !== 'globe' && (arrival ? f.arrZone : f.depZone)
   const offset = arrival && f.dayOffset ? `<sup>${f.dayOffset > 0 ? '+' : ''}${f.dayOffset}</sup>` : ''
   const clock = escapeHtml(arrival ? f.eta : f.depTime)
   return (
@@ -292,6 +307,37 @@ function airportTime(f: FlightDisplayData, arrival: boolean, prefix: 'arc' | 'ro
 // Closest-flight mode can have an aircraft with no known flight behind it.
 function hasRoute(f: FlightDisplayData): boolean {
   return !f.nearby || !!(f.depAirport || f.arrAirport)
+}
+
+function globeHtml(f: FlightDisplayData): string | null {
+  if (!f.route || f.progressPct == null) return null
+  const svg = buildGlobeSvg(f.route, {
+    from: escapeHtml(f.depAirport),
+    to: escapeHtml(f.arrAirport),
+    progressPct: f.progressPct,
+    pctLabel: showProgressPct(f) ? `${f.estimatedProgress ? '~' : ''}${f.progressPct}%` : undefined,
+  })
+  if (!svg) return null
+
+  const end = (arrival: boolean) => {
+    const dev = arrival ? deviation(f.delayMin, f.schedEta) : deviation(f.depDelayMin, f.schedDep)
+    return `<div class="globe-end${arrival ? ' globe-end--arr' : ''}">
+        <div class="globe-code">${escapeHtml((arrival ? f.arrAirport : f.depAirport) || '---')}</div>
+        ${airportTime(f, arrival, 'globe')}
+        ${dev ? `<div class="globe-deviation"><b>${dev.delta}</b> ${dev.sched}</div>` : ''}
+      </div>`
+  }
+  const primary = progressItem(f)
+  const telemetry = telemetryParts(f, false)
+  return `${svg}
+    <div class="globe-card">
+      ${end(false)}
+      <div class="globe-center">
+        ${primary ? `<div class="globe-label">${primary.label}</div><div class="globe-value">${primary.value}</div>` : ''}
+        ${telemetry.length ? `<div class="globe-telemetry${f.airportInfo?.length ? ' airport-info' : ''}">${telemetrySpans(telemetry)}</div>` : ''}
+      </div>
+      ${end(true)}
+    </div>`
 }
 
 function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: string): string {
@@ -308,6 +354,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
     ? `<span class="info-telemetry${f.airportInfo?.length ? ' airport-info' : ''}">${telemetrySpans(telemetry)}</span>`
     : ''
   const showInfo = primaryHtml !== '' || telemetryHtml !== ''
+  const globe = hasRoute(f) ? globeHtml(f) : null
 
   const arcHtml = `
     <div class="flight-arc-wrap">
@@ -325,7 +372,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
     </div>`
 
   return `
-  <div class="flight-card">
+  <div class="flight-card${globe ? ' flight-card--globe' : ''}">
     <div class="flight-top${f.airlineIcao ? '' : ' flight-top--no-logo'}">
       ${logoHtml(f, baseUrl, assetVersion)}
       <div class="flight-meta">
@@ -335,8 +382,8 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
         ${f.aircraftModel === '--' ? '' : `<span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>`}
       </div>
     </div>
-    ${hasRoute(f) ? arcHtml : ''}
-    ${showInfo ? `<div class="flight-info">${primaryHtml}${telemetryHtml}</div>` : ''}
+    ${globe ?? (hasRoute(f) ? arcHtml : '')}
+    ${showInfo && !globe ? `<div class="flight-info">${primaryHtml}${telemetryHtml}</div>` : ''}
   </div>`
 }
 
