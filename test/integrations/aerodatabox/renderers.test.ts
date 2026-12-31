@@ -141,7 +141,7 @@ describe('renderMarkup', () => {
     const render = (over: object, variant: 'full' | 'half_horizontal' = 'full') =>
       renderMarkup({ ...sampleFlight, route: { from: BOS, to: SFO }, ...over }, variant, 'https://example.com')
 
-    it('replaces the arc on long routes, on the full layout only', () => {
+    it('replaces the arc on the full layout only', () => {
       const out = render({})
       expect(out).toContain('class="globe-svg"')
       expect(out).toContain('>62%</text>')
@@ -151,8 +151,14 @@ describe('renderMarkup', () => {
       expect(render({}, 'half_horizontal')).not.toContain('class="globe-svg"')
     })
 
-    it('keeps the arc when the route is short or unknown, or progress is unknown', () => {
-      for (const over of [{ route: { from: BOS, to: JFK } }, { route: undefined }, { progressPct: null }]) {
+    it('shows a map with borders on shorter routes', () => {
+      const borders = 'fill="none" stroke="white" stroke-width="2.5"'
+      expect(render({ route: { from: BOS, to: JFK } })).toContain(borders)
+      expect(render({})).not.toContain(borders)
+    })
+
+    it('keeps the arc when the route is tiny or unknown, or progress is unknown', () => {
+      for (const over of [{ route: { from: JFK, to: { lat: 40.69, lon: -74.17 } } }, { route: undefined }, { progressPct: null }]) {
         const out = render(over)
         expect(out).toContain('class="arc-svg"')
         expect(out).not.toContain('class="globe-svg"')
