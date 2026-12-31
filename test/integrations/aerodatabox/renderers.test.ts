@@ -312,6 +312,13 @@ describe('renderMarkup', () => {
     expect(halfPre).not.toContain('DEP IN<')
   })
 
+  it.each([0, -12])('says that an airborne flight arrives soon at %i minutes', (minsRemaining) => {
+    const flight = { ...sampleFlight, status: 'Descending', awaitingDeparture: false, minsRemaining }
+    for (const variant of ['full', 'half_horizontal', 'half_vertical'] as const) {
+      expect(renderMarkup(flight, variant, 'https://example.com')).toMatch(/>ARRIVING<.*>Soon</s)
+    }
+  })
+
   it('shows ARRIVED (how long ago) instead of a stale "Arriving" countdown once the flight has landed', () => {
     // Regression: an Arrived flight still carries progressPct/minsRemaining, so the countdown
     // used to render "ARRIVING IN / Arriving" for a flight that landed hours ago.

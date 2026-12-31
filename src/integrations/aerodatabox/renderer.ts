@@ -76,10 +76,10 @@ function progressItem(f: FlightDisplayData): { label: string; value: string; pas
     }
     return { label: 'ARRIVED', value: f.eta !== '--' ? escapeHtml(f.eta) : 'Landed', past: true }
   }
-  const countdownState = countdown(f)
-  if (countdownState.mins == null || countdownState.mins <= 0) return null
-  const label = countdownState.preDeparture ? 'DEPARTS IN' : 'ARRIVING IN'
-  return { label, value: escapeHtml(formatDuration(countdownState.mins)) }
+  const { preDeparture, mins } = countdown(f)
+  if (mins == null || (preDeparture && mins <= 0)) return null
+  if (mins <= 0) return { label: 'ARRIVING', value: 'Soon' }
+  return { label: preDeparture ? 'DEPARTS IN' : 'ARRIVING IN', value: escapeHtml(formatDuration(mins)) }
 }
 
 // Live telemetry is secondary: only worth showing while airborne. On the ground (or landed)
