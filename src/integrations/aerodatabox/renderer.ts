@@ -13,8 +13,7 @@ function buildLogoUrl(baseUrl: string, airlineIcao: string, assetVersion?: strin
   return assetVersion ? `${url}?v=${encodeURIComponent(assetVersion)}` : url
 }
 
-// The logo leads the header on the left. No ICAO -> no image at all; a failed load hides the image
-// and flags the header so it re-aligns left (see .flight-top--no-logo).
+// A failed load flags the header so the airline name shows instead.
 function logoHtml(f: FlightDisplayData, baseUrl: string, assetVersion?: string): string {
   if (!f.airlineIcao) return ''
   const src = buildLogoUrl(baseUrl, f.airlineIcao, assetVersion)
@@ -173,7 +172,8 @@ export function renderMarkup(
   .view--full .flight-arc-wrap { margin-top: ${s(20)}; }
   .view--full .flight-info { margin-top: ${s(28)}; }
   .view--full .flight-top { align-items: center; }
-  .flight-arc-wrap { display: flex; align-items: center; gap: ${s(10)}; width: 100%; }
+  .flight-arc-wrap { display: flex; align-items: flex-start; gap: ${s(10)}; width: 100%; }
+  .flight-arc-wrap .route-line { align-self: center; }
   .arc-end { display: flex; flex-direction: column; align-items: center; min-width: ${s(96)}; }
   .arc-code { font-size: ${s(34)}; font-weight: 800; line-height: 1; }
   .arc-time, .route-time { white-space: nowrap; }
@@ -188,11 +188,14 @@ export function renderMarkup(
   .info-primary--past .info-value { font-size: ${s(22)}; font-weight: 700; }
   .info-label { font-size: ${s(15)}; font-weight: 700; letter-spacing: 1.5px; }
   .info-value { font-size: ${s(30)}; font-weight: 800; }
-  .info-telemetry { font-size: ${s(18)}; font-weight: 600; margin-left: auto; white-space: nowrap; display: inline-flex; gap: ${s(20)}; }
+  .info-telemetry { font-size: ${s(18)}; font-weight: 500; margin-left: auto; white-space: nowrap; display: inline-flex; gap: ${s(20)}; }
 
   /* TRMNL X (screen--lg): same centered block (the --s scale already grows the gaps);
      bump just the logo + header, since the arc + info row already fill the width. */
   .screen--lg .view--full .airline-logo { max-width: ${s(370)}; max-height: ${s(165)}; }
+  .screen--lg .view--full .flight-arc-wrap { flex-wrap: wrap; justify-content: space-between; margin-top: ${s(20)}; }
+  .screen--lg .view--full .arc-svg { flex: 0 0 100%; order: -1; }
+  .screen--lg .view--full .flight-info { margin-top: ${s(30)}; }
   .screen--lg .view--full .airline-name { font-size: ${s(27)}; }
   .screen--lg .view--full .flight-number { font-size: ${s(56)}; }
   .screen--lg .view--full .flight-aircraft { font-size: ${s(19)}; }
@@ -208,12 +211,9 @@ export function renderMarkup(
   .view--half_horizontal .airline-logo { grid-column: 1; grid-row: 1; align-self: center; }
   .view--half_horizontal .flight-meta { grid-column: 3; grid-row: 1; }
   .flight-meta { display: flex; flex-direction: column; gap: ${variant === 'quadrant' ? s(2) : s(4)}; align-items: flex-end; text-align: right; margin-left: auto; flex-shrink: 0; }
-  /* No logo (unknown airline or the image failed): left-align the header so it sits over the
-     origin instead of hanging off the right edge with nothing to balance it. */
-  .flight-top--no-logo .flight-meta { align-items: flex-start; text-align: left; margin-left: 0; }
-  .view--half_horizontal .flight-top--no-logo .flight-meta { grid-column: 1; }
   /* Header hierarchy: flight number + status lead; airline name and aircraft are supporting text. */
   .airline-name { font-size: ${variant === 'quadrant' ? s(15) : variant === 'full' ? s(24) : s(20)}; font-weight: 600; letter-spacing: 0.2px; }
+  .flight-top:not(.flight-top--no-logo) .airline-name:not(.airline-name--tail) { display: none; }
   .flight-number { font-size: ${variant === 'quadrant' ? s(26) : variant === 'full' ? s(48) : s(34)}; font-weight: 800; line-height: 1.05; white-space: nowrap; }
   .flight-aircraft { font-size: ${variant === 'quadrant' ? s(13) : variant === 'full' ? s(17) : s(15)}; font-weight: 500; }
   .flight-adherence { font-size: 0.8em; white-space: nowrap; }
@@ -256,7 +256,8 @@ export function renderMarkup(
   .stat-label { font-size: 0.85em; font-weight: 700; letter-spacing: 1px; }
   .stat-value { font-size: 1.15em; font-weight: 800; }
   .stat-item--past .stat-value { font-size: 1em; font-weight: 700; }
-  .stat-telemetry { font-weight: 600; white-space: nowrap; display: inline-flex; gap: ${s(14)}; }
+  .stat-telemetry { font-weight: 500; white-space: nowrap; display: inline-flex; gap: ${s(14)}; }
+  .airport-info { font-weight: 700; }
   .airline-logo { width: 100%; min-width: 0; flex: 0 1 auto; max-width: calc(${logoWidth} * var(--s, 1)); max-height: calc(${logoHeight} * var(--s, 1)); object-fit: contain; }
 </style>
 <div class="view view--${variant}">
@@ -303,7 +304,9 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
   const primaryHtml = primary
     ? `<span class="info-primary${primary.past ? ' info-primary--past' : ''}"><span class="info-label">${primary.label}</span><span class="info-value">${primary.value}</span></span>`
     : ''
-  const telemetryHtml = telemetry.length ? `<span class="info-telemetry">${telemetrySpans(telemetry)}</span>` : ''
+  const telemetryHtml = telemetry.length
+    ? `<span class="info-telemetry${f.airportInfo?.length ? ' airport-info' : ''}">${telemetrySpans(telemetry)}</span>`
+    : ''
   const showInfo = primaryHtml !== '' || telemetryHtml !== ''
 
   const arcHtml = `
@@ -326,7 +329,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
     <div class="flight-top${f.airlineIcao ? '' : ' flight-top--no-logo'}">
       ${logoHtml(f, baseUrl, assetVersion)}
       <div class="flight-meta">
-        ${airlineName ? `<span class="airline-name">${escapeHtml(airlineName)}</span>` : ''}
+        ${airlineName ? `<span class="airline-name${f.trackedTail ? ' airline-name--tail' : ''}">${escapeHtml(airlineName)}</span>` : ''}
         <span class="flight-number">${escapeHtml(flightCode)}</span>
         <span class="flight-status">${escapeHtml(f.status)}${f.delayString ? ` <span class="flight-adherence">· ${escapeHtml(f.delayString)}</span>` : ''}</span>
         ${f.aircraftModel === '--' ? '' : `<span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>`}
@@ -355,7 +358,7 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
 
   const depDev = deviationHtml(deviation(f.depDelayMin, f.schedDep), 'terse', 'route')
   const arrDev = deviationHtml(deviation(f.delayMin, f.schedEta), 'terse', 'route')
-  const estimate = f.estimatedProgress && showProgressPct(f) ? `<span class="route-estimate">Est. ${f.progressPct}%</span>` : ''
+  const estimate = f.estimatedProgress && showProgressPct(f) ? `<span class="route-estimate">~${f.progressPct}%</span>` : ''
   const routeHtml = !hasRoute(f)
     ? ''
     : `
@@ -378,7 +381,9 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
   const primaryStat = primary
     ? `<span class="stat-item${primary.past ? ' stat-item--past' : ''}"><span class="stat-label">${primary.label}</span> <span class="stat-value">${primary.value}</span></span>`
     : ''
-  const telemetryStat = telemetry.length ? `<span class="stat-item stat-telemetry">${telemetrySpans(telemetry)}</span>` : ''
+  const telemetryStat = telemetry.length
+    ? `<span class="stat-item stat-telemetry${f.airportInfo?.length ? ' airport-info' : ''}">${telemetrySpans(telemetry)}</span>`
+    : ''
   const statsInner = `${aircraftStat}${primaryStat}${telemetryStat}`
   const statsHtml = showStats && statsInner ? `<div class="flight-stats">${statsInner}</div>` : ''
 
@@ -390,7 +395,7 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
     <div class="flight-top${f.airlineIcao ? '' : ' flight-top--no-logo'}">
       ${logoHtml(f, baseUrl, assetVersion)}
       <div class="flight-meta">
-        ${airlineName ? `<span class="airline-name">${escapeHtml(airlineName)}</span>` : ''}
+        ${airlineName ? `<span class="airline-name${f.trackedTail ? ' airline-name--tail' : ''}">${escapeHtml(airlineName)}</span>` : ''}
         <span class="flight-number">${escapeHtml(flightCode)}</span>
         <span class="flight-status">${escapeHtml(f.status)}</span>
         ${f.aircraftModel === '--' ? '' : `<span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>`}

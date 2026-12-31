@@ -185,7 +185,7 @@ it.each(['Boarding', 'CheckIn', 'GateClosed', 'Delayed'] as const)('keeps overdu
   expect(data.progressPct).toBe(0)
   const html = renderMarkup(data, 'full', 'https://example.org')
   expect(html).toContain('Gate B&lt;2')
-  expect(html).not.toMatch(/ARRIVING IN|DEPARTS IN|% flown/)
+  expect(html).not.toMatch(/ARRIVING IN|DEPARTS IN|arc-pct/)
 })
 it('bases the preflight verdict on departure and the airborne verdict on arrival', () => {
   const arrival = { ...flight.arrival, revisedTime: flight.arrival.scheduledTime }
@@ -233,8 +233,8 @@ it('labels schedule-only progress across all layouts without implying a confirme
   expect(data).toMatchObject({ status: 'Status Unconfirmed', estimatedProgress: true, progressPct: 50 })
   for (const variant of ['full', 'half_horizontal', 'half_vertical', 'quadrant'] as const) {
     const html = renderMarkup(data, variant, 'https://example.org')
-    expect(html).not.toMatch(/Scheduled|> flown</)
-    expect(html).toContain(variant === 'full' ? ' estimated</tspan>' : 'Est. 50%')
+    expect(html).not.toMatch(/Scheduled|>50%</)
+    expect(html).toContain('>~50%</')
   }
   const confirmed = buildFlightDisplayData({ ...flight, location: undefined, status: 'EnRoute' })
   expect(confirmed).toMatchObject({ status: 'In Flight', estimatedProgress: true, progressPct: 50 })
@@ -259,7 +259,7 @@ it('keeps recent airborne positions ahead of a stale ETA and an upcoming leg', a
   expect(chosen?.status).toBe('EnRoute')
   const data = buildFlightDisplayData(current)
   expect(data).toMatchObject({ status: 'Cruising', estimatedProgress: false, progressPct: 80, airportInfo: [] })
-  expect(renderMarkup(data, 'full', 'https://example.org')).toContain('> flown</tspan>')
+  expect(renderMarkup(data, 'full', 'https://example.org')).toContain('>80%</text>')
   expect(buildFlightDisplayData({ ...current, status: 'Arrived' }).status).toBe('Arrived')
   expect(buildFlightDisplayData({ ...current, status: 'Canceled' }).status).toBe('Canceled')
 })

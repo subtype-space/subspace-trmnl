@@ -133,9 +133,14 @@ describe('renderMarkup', () => {
     expect(out).not.toContain('>--<')
   })
 
+  it('keeps the tail number visible beside a logo', () => {
+    const out = renderMarkup({ ...sampleFlight, trackedTail: 'N12345' }, 'full', 'https://example.com')
+    expect(out).toContain('<span class="airline-name airline-name--tail">Tail N12345</span>')
+  })
+
   it('labels the arc with completion % only mid-flight', () => {
     const mid = renderMarkup(sampleFlight, 'full', 'https://example.com')
-    expect(mid).toContain('>62%</tspan><tspan font-weight="600"> flown</tspan>')
+    expect(mid).toContain('>62%</text>')
     const pre = renderMarkup({ ...sampleFlight, progressPct: 0, minsToDeparture: 30 }, 'full', 'https://example.com')
     expect(pre).not.toContain('class="arc-pct"')
     const done = renderMarkup({ ...sampleFlight, status: 'Arrived', progressPct: 100 }, 'full', 'https://example.com')
@@ -156,7 +161,7 @@ describe('renderMarkup', () => {
     expect(out).not.toContain('class="flight-info"')
   })
 
-  it('leads with the logo, and left-aligns the header when there is no logo to balance it', () => {
+  it('leads with the logo, and flags the header when there is no logo', () => {
     const withLogo = renderMarkup(sampleFlight, 'full', 'https://example.com')
     expect(withLogo).toContain('/public/radarbox_banners/UAL.png')
     expect(withLogo).not.toContain('class="flight-top flight-top--no-logo"')
