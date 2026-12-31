@@ -47,12 +47,14 @@ function renderSettingsPage(opts: {
 
   const prefs = opts.preferences ?? {}
   const keys = targetsFor(opts.flightNumbers, opts.tailNumbers).map((t) => t.key)
-  const configured = keys.length > 0 || prefs.nearby
-  const savedHtml = !opts.saved
-    ? ''
-    : configured
-      ? `<p class="success">Settings saved.</p>`
-      : `<p class="error">No flights added yet. Enter a flight or tail number above, then save.</p>`
+  const empty = !keys.length && !prefs.nearby
+  const saveError = [
+    opts.error,
+    opts.locationInput != null && 'Enter a valid latitude and longitude.',
+    opts.saved && empty && 'No flights added yet.',
+  ]
+    .filter(Boolean)
+    .join('\n')
   const body = `
     <style>
       label.field-label { display:block; }
@@ -66,7 +68,8 @@ function renderSettingsPage(opts: {
       #pills .invalid, #pills .invalid button { color:#ef4444; }
       #pills .invalid { border-color:#ef4444; background:rgba(239,68,68,0.08); }
       #pills .overhead { color:var(--text-muted); font-style:italic; font-weight:400; }
-      #entry-error { white-space:pre-line; }
+      #entry-error, #save-error { white-space:pre-line; }
+      .submit-btn:disabled { opacity:0.7; cursor:default; }
       #pills button { padding:4px 10px 4px 6px; font:inherit; font-size:16px; line-height:1; color:var(--text-muted); background:none; border:0; cursor:pointer; }
       #pills button:hover { color:var(--accent); }
       .switch { display:flex; align-items:center; justify-content:space-between; gap:12px; cursor:pointer; }
@@ -81,7 +84,7 @@ function renderSettingsPage(opts: {
       .choices { display:flex; gap:12px; }
       .choices label { flex:1; }
     </style>
-    <script defer src="/public/flight-settings.js?v=5"></script>
+    <script defer src="/public/flight-settings.js?v=6"></script>
     <form method="POST" action="/v1/trmnl/flights/manage">
       <input type="hidden" name="uuid" value="${safeUuid}"/>
       <input type="hidden" name="jwt" value="${safeJwt}"/>
@@ -93,7 +96,7 @@ function renderSettingsPage(opts: {
           type="text"
           id="entry" name="entry"
           value="${escapeHtml(opts.entry ?? '')}"
-          placeholder="UA804, DAL123, N12345"
+          placeholder="Example: UA804 or N12345"
           autocomplete="off"
           autocorrect="off"
           autocapitalize="characters"
@@ -102,8 +105,7 @@ function renderSettingsPage(opts: {
         />
         <input type="hidden" name="flightNumbers" value="${escapeHtml(opts.flightNumbers)}"/>
         <input type="hidden" name="tailNumbers" value="${escapeHtml(opts.tailNumbers)}"/>
-        <p class="error" id="entry-error" role="alert" ${opts.error ? '' : 'hidden'}>${escapeHtml(opts.error ?? '')}</p>
-        ${savedHtml}
+        <p class="error" id="entry-error" role="alert" hidden></p>
       </div>
       <div class="card">
         <div class="field-label">Closest flight overhead</div>
@@ -124,7 +126,7 @@ function renderSettingsPage(opts: {
           />
           <button type="button" id="locate">Use my location</button>
         </div>
-        <p class="error" id="location-error" role="alert" ${opts.locationInput == null ? 'hidden' : ''}>Enter a valid latitude and longitude.</p>
+        <p class="error" id="location-error" role="alert" hidden></p>
         <p class="hint">Rounded to about 1 km and sent to adsb.lol.</p>
       </div>
       <div class="card">
@@ -146,7 +148,8 @@ function renderSettingsPage(opts: {
         </div>
       </div>
 
-      <button class="submit-btn" type="submit">Save settings</button>
+      <button class="submit-btn" type="submit" aria-live="polite">${opts.saved && !empty ? 'Saved' : 'Save settings'}</button>
+      <p class="error" id="save-error" role="alert" ${saveError ? '' : 'hidden'}>${escapeHtml(saveError)}</p>
     </form>
 
     ${backLink}
@@ -155,7 +158,7 @@ function renderSettingsPage(opts: {
       <p>Data from <a href="https://aerodatabox.com" target="_blank" rel="noopener">AeroDataBox</a> and <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (<a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a>). Best coverage in the U.S., Canada and Europe.</p>
       <p style="margin-top:6px;">Live telemetry (speed, altitude, heading) may be unavailable for flights in areas with sparse ADS-B receiver coverage, such as over the Atlantic.</p>
       <p style="margin-top:6px;">
-        Problems? <a href="mailto:andrew@subtype.space">andrew@subtype.space</a> ·
+        Problems? <a href="mailto:andrew@subtype.space">andrew@subtype.space</a> |
         <a href="https://ko-fi.com/subtype" target="_blank" rel="noopener">Support this plugin on Ko-fi</a>
       </p>
     </div>

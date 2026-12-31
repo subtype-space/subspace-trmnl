@@ -138,7 +138,7 @@ it('saves text left in the entry box when the settings script does not run', asy
   expect(res.redirect).toHaveBeenCalled()
   expect(settings).toMatchObject({ flight_numbers: 'UA804,DAL123', tail_numbers: 'G-EUPO,N12345' })
   expect(log).toContain('Saving user flight settings: flights=2 tails=2 nearby=off leftoverEntry=yes')
-  expect(await savedPage('no-script')).toContain('Settings saved.')
+  expect(await savedPage('no-script')).toContain('>Saved</button>')
 })
 
 it('rejects a bad or oversized entry, saves nothing and shows the text again', async () => {
@@ -161,9 +161,9 @@ it('does not report success when nothing is configured', async () => {
   expect(log).toContain('flights=0 tails=0 nearby=off leftoverEntry=no')
   const html = await savedPage('empty')
   expect(html).toContain('No flights added yet')
-  expect(html).not.toContain('Settings saved.')
+  expect(html).not.toContain('>Saved</button>')
   await saveFlights('empty', { nearby: '1', location: '38.95, -77.46' })
-  expect(await savedPage('empty')).toContain('Settings saved.')
+  expect(await savedPage('empty')).toContain('>Saved</button>')
 })
 
 it('classifies entries the same way on the server and in the browser', () => {
