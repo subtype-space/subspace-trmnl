@@ -13,6 +13,7 @@ const BLEED = 540
 const HORIZON_Y = 4
 const MIN_ROUTE = 150 / 6371
 const MIN_DEPTH = 0.01
+const LOW_ORBIT = 0.2
 
 const toVec = (lat: number, lon: number): Vec => [
   Math.cos(lat * RAD) * Math.cos(lon * RAD),
@@ -72,18 +73,22 @@ function makeCamera(mid: Vec, height: number, share: number, midY: number, roll:
   const up = combine(midUp, Math.cos(back), mid, Math.sin(back))
   const right = cross(up, nadir)
 
-  const pitch = Math.atan2(distance - Math.cos(back), Math.sin(back))
-  const forward = combine(up, Math.cos(pitch), nadir, -Math.sin(pitch))
-  const imageUp = combine(up, Math.sin(pitch), nadir, Math.cos(pitch))
-  const focal = (midY - HORIZON_Y) / Math.tan(pitch - horizon)
+  // Angles from the center of the globe. High cameras point at the center, because other angles draw an oval globe.
+  const midAngle = Math.atan2(Math.sin(back), distance - Math.cos(back))
+  const edgeAngle = Math.PI / 2 - horizon
+  const aim = height < LOW_ORBIT ? midAngle : 0
+  const forward = combine(up, Math.sin(aim), nadir, -Math.cos(aim))
+  const imageUp = combine(up, Math.cos(aim), nadir, Math.sin(aim))
+  const focal = (midY - HORIZON_Y) / (Math.tan(edgeAngle - aim) - Math.tan(midAngle - aim))
+  const centerY = HORIZON_Y + focal * Math.tan(edgeAngle - aim)
   const fromCamera = (v: Vec) => combine(v, 1, nadir, -distance)
 
   return {
-    globeRadius: focal * Math.tan(Math.PI / 2 - horizon),
+    globeRadius: focal * Math.tan(edgeAngle),
     project: (v) => {
       const d = fromCamera(v)
       const scale = focal / dot(d, forward)
-      return { x: W / 2 + dot(d, right) * scale, y: midY - dot(d, imageUp) * scale }
+      return { x: W / 2 + dot(d, right) * scale, y: centerY - dot(d, imageUp) * scale }
     },
     depth: (v) => dot(fromCamera(v), forward),
     visible: (v) => dot(v, nadir) - 1 / distance,
