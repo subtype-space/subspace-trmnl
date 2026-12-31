@@ -3,17 +3,16 @@ import { LAND } from './land.js'
 import { planeArcPath } from './formatters.js'
 
 type Vec = [number, number, number]
-type Pt = { x: number; y: number; z: number }
+type Pt = { x: number; y: number }
 type GlobeRoute = NonNullable<FlightDisplayData['route']>
 
 const RAD = Math.PI / 180
 const W = 1020
 const H = 250 // the route fits in this band, the land continues below it
 const BLEED = 540
-const FRAME_R = W * 1.5
-const GLOBE_MIN_RAD = 2500 / 6371 // shorter routes get a flat map inside the same curved frame
-const ROUTE_MIN_RAD = 150 / 6371
-const MAP_MAX_R = 5000 // keeps enough coastline in view to recognize the place
+const HORIZON_Y = 4
+const MIN_ROUTE = 150 / 6371
+const MIN_DEPTH = 0.01
 
 const toVec = (lat: number, lon: number): Vec => [
   Math.cos(lat * RAD) * Math.cos(lon * RAD),
@@ -21,14 +20,14 @@ const toVec = (lat: number, lon: number): Vec => [
   Math.sin(lat * RAD),
 ]
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const combine = (a: Vec, p: number, b: Vec, q: number): Vec => [a[0] * p + b[0] * q, a[1] * p + b[1] * q, a[2] * p + b[2] * q]
 const angleBetween = (a: Vec, b: Vec) => Math.acos(Math.max(-1, Math.min(1, dot(a, b))))
 
 function slerp(a: Vec, b: Vec, t: number): Vec {
   const w = angleBetween(a, b)
   if (w < 1e-6) return a
-  const p = Math.sin((1 - t) * w) / Math.sin(w)
-  const q = Math.sin(t * w) / Math.sin(w)
-  return [p * a[0] + q * b[0], p * a[1] + q * b[1], p * a[2] + q * b[2]]
+  return combine(a, Math.sin((1 - t) * w) / Math.sin(w), b, Math.sin(t * w) / Math.sin(w))
 }
 
 const greatCircle = (a: Vec, b: Vec) => Array.from({ length: 41 }, (_, i) => slerp(a, b, i / 40))
@@ -49,106 +48,147 @@ const LAND_RINGS: Vec[][] = LAND.split(';').map((line) => {
     return Array.from({ length: steps }, (_, j) => slerp(p, next, j / steps))
   })
 })
+const COAST_SAMPLE = LAND_RINGS.flatMap((ring) => ring.filter((_, i) => i % 6 === 0))
 
-type View = { r: number; cy: number; project: (v: Vec) => Pt }
+type Camera = {
+  globeRadius: number // in the image
+  project: (v: Vec) => Pt
+  depth: (v: Vec) => number // distance in front of the camera
+  visible: (v: Vec) => number // positive on the near side of the horizon
+  horizonAt: (angle: number) => Vec
+  horizonAngle: (v: Vec) => number
+}
 
-const combine = (a: Vec, p: number, b: Vec, q: number): Vec => [a[0] * p + b[0] * q, a[1] * p + b[1] * q, a[2] * p + b[2] * q]
-const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-
-// `roll` turns the globe away from north-up, `tilt` moves `mid` toward the horizon. Both are in degrees.
-function makeView(mid: Vec, r: number, tilt: number, roll: number, cy = r + 4): View {
+// Looks across the globe at `mid` from `height` (in earth radii), with the horizon fixed at the top of the image.
+// `share` is how far the camera stands back, as a part of the distance to its horizon. `roll` turns it from north-up.
+function makeCamera(mid: Vec, height: number, share: number, midY: number, roll: number): Camera {
+  const distance = 1 + height
+  const horizon = Math.acos(1 / distance)
+  const back = share * horizon
   const lon = Math.atan2(mid[1], mid[0])
   const east: Vec = [-Math.sin(lon), Math.cos(lon), 0]
   const midUp = combine(cross(mid, east), Math.cos(roll * RAD), east, Math.sin(roll * RAD))
-  const front = combine(mid, Math.cos(tilt * RAD), midUp, -Math.sin(tilt * RAD))
-  const up = combine(midUp, Math.cos(tilt * RAD), mid, Math.sin(tilt * RAD))
-  const right = cross(up, front)
-  return { r, cy, project: (v) => ({ x: W / 2 + r * dot(v, right), y: cy - r * dot(v, up), z: dot(v, front) }) }
+  const nadir = combine(mid, Math.cos(back), midUp, -Math.sin(back))
+  const up = combine(midUp, Math.cos(back), mid, Math.sin(back))
+  const right = cross(up, nadir)
+
+  const pitch = Math.atan2(distance - Math.cos(back), Math.sin(back))
+  const forward = combine(up, Math.cos(pitch), nadir, -Math.sin(pitch))
+  const imageUp = combine(up, Math.sin(pitch), nadir, Math.cos(pitch))
+  const focal = (midY - HORIZON_Y) / Math.tan(pitch - horizon)
+  const fromCamera = (v: Vec) => combine(v, 1, nadir, -distance)
+
+  return {
+    globeRadius: focal * Math.tan(Math.PI / 2 - horizon),
+    project: (v) => {
+      const d = fromCamera(v)
+      const scale = focal / dot(d, forward)
+      return { x: W / 2 + dot(d, right) * scale, y: midY - dot(d, imageUp) * scale }
+    },
+    depth: (v) => dot(fromCamera(v), forward),
+    visible: (v) => dot(v, nadir) - 1 / distance,
+    horizonAt: (angle) => combine(nadir, 1 / distance, combine(right, Math.cos(angle), up, Math.sin(angle)), Math.sin(horizon)),
+    horizonAngle: (v) => Math.atan2(dot(v, up), dot(v, right)),
+  }
 }
 
 const ROLLS = [0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75, 90]
 
-const fits = (p: Pt) => p.z >= 0.08 && p.x >= 170 && p.x <= W - 170 && p.y >= 40 && p.y <= H - 25
+const inBand = (p: Pt) => p.x >= 170 && p.x <= W - 170 && p.y >= 40 && p.y <= H - 25
 
-function fitMap(route: Vec[], distance: number): View {
-  const mid = route[Math.floor(route.length / 2)]
-  let r = Math.max(MAP_MAX_R, 220 / distance)
-  while (!route.every((v) => fits(makeView(mid, r, 0, 0, H * 0.55).project(v)))) r *= 0.95
-  return makeView(mid, r, 0, 0, H * 0.55)
+function showsCoast(camera: Camera): boolean {
+  let count = 0
+  for (const v of COAST_SAMPLE) {
+    if (camera.visible(v) <= 0 || camera.depth(v) < MIN_DEPTH) continue
+    const p = camera.project(v)
+    if (p.x > 150 && p.x < W - 150 && p.y > 60 && p.y < H && ++count >= 12) return true
+  }
+  return false
 }
 
-// The largest globe that shows the whole route inside the band, rolled only when north-up does not fit.
-function fitView(route: Vec[]): View | null {
+// The lowest camera that shows the whole route. It goes higher when there is no coastline near the route.
+function fitCamera(route: Vec[]): Camera | null {
   const mid = route[Math.floor(route.length / 2)]
-  const samples = route.filter((_, i) => i % 5 === 0 || i === route.length - 1)
+  const ends = [route[0], route[40]]
+  const samples = route.filter((_, i) => i % 5 === 0)
+  const length = angleBetween(ends[0], ends[1])
+  const lowest = Math.max(0.035, Math.min(length * 0.9, 0.09 + length * 0.3))
+  let closest: Camera | null = null
   for (const roll of ROLLS) {
-    for (let r = FRAME_R; r >= 240; r *= 0.95) {
-      let best: { view: View; offset: number } | null = null
-      for (let tilt = 0; tilt <= 80; tilt += 2) {
-        const view = makeView(mid, r, tilt, roll)
-        const points = samples.map(view.project)
-        if (!points.every(fits)) continue
-        const ys = points.map((p) => p.y)
-        const offset = Math.abs((Math.min(...ys) + Math.max(...ys)) / 2 - H * 0.55)
-        if (!best || offset < best.offset) best = { view, offset }
-      }
-      if (best) return best.view
+    for (let height = lowest; height < 20; height *= 1.08) {
+      const camera = [150, 120, 90, 60]
+        .flatMap((midY) => [0.25, 0.35, 0.45, 0.55, 0.65].map((share) => makeCamera(mid, height, share, midY, roll)))
+        .find((c) => c.globeRadius >= 240 && samples.every((v) => c.visible(v) > 0.01 && inBand(c.project(v))))
+      if (!camera) continue
+      closest ??= camera
+      const [a, b] = ends.map(camera.project)
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 130) return closest
+      if (showsCoast(camera)) return camera
     }
+    if (closest) return closest
   }
   return null
 }
 
+const toLine = (points: Pt[]) => points.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join('')
+
 const clamp = (v: number, max: number) => Math.round(Math.max(-200, Math.min(max + 200, v)))
 
-function toPath(points: { x: number; y: number }[], minStep = 2): string {
-  let d = ''
-  let count = 0
-  let last = { x: Infinity, y: Infinity }
-  let [left, right, top, bottom] = [Infinity, -Infinity, Infinity, -Infinity]
+function toShape(points: Pt[]): string {
+  const kept: Pt[] = []
   for (const point of points) {
     const p = { x: clamp(point.x, W), y: clamp(point.y, BLEED) }
-    if (Math.hypot(p.x - last.x, p.y - last.y) < minStep) continue
-    d += d ? `${count++ ? ' ' : 'l'}${p.x - last.x},${p.y - last.y}` : `M${p.x},${p.y}`
-    last = p
-    left = Math.min(left, p.x)
-    right = Math.max(right, p.x)
-    top = Math.min(top, p.y)
-    bottom = Math.max(bottom, p.y)
+    const last = kept[kept.length - 1]
+    if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 3) kept.push(p)
   }
-  return count && right > 0 && left < W && bottom > 0 && top < BLEED ? d : ''
+  const xs = kept.map((p) => p.x)
+  const ys = kept.map((p) => p.y)
+  const onScreen = Math.max(...xs) > 0 && Math.min(...xs) < W && Math.max(...ys) > 0 && Math.min(...ys) < BLEED
+  if (kept.length < 4 || !onScreen) return ''
+  const steps = kept.slice(1).map((p, i) => `${p.x - kept[i].x},${p.y - kept[i].y}`)
+  return `M${kept[0].x},${kept[0].y}l${steps.join(' ')}Z`
 }
 
-type Run = { points: Pt[]; start: number; end: number; used?: boolean }
+function clipBehindCamera(shape: Vec[], { depth }: Camera): Vec[] {
+  return shape.flatMap((a, i) => {
+    const b = shape[(i + 1) % shape.length]
+    const da = depth(a) - MIN_DEPTH
+    const db = depth(b) - MIN_DEPTH
+    const kept = da > 0 ? [a] : []
+    if (da > 0 !== db > 0) kept.push(combine(a, db / (db - da), b, -da / (db - da)))
+    return kept
+  })
+}
 
-function landPath({ r, cy, project }: View, minStep: number): string {
-  const limbPoint = (angle: number): Pt => ({ x: W / 2 + r * Math.cos(angle), y: cy - r * Math.sin(angle), z: 0 })
-  const angleOf = (p: Pt) => Math.atan2(cy - p.y, p.x - W / 2)
-  const crossing = (a: Pt, b: Pt) => {
-    const t = a.z / (a.z - b.z)
-    return angleOf({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: 0 })
+type Run = { points: Vec[]; start: number; end: number; used?: boolean }
+
+function landPath(camera: Camera): string {
+  const { visible, horizonAt, horizonAngle } = camera
+  const crossing = (a: Vec, b: Vec) => {
+    const t = visible(a) / (visible(a) - visible(b))
+    return horizonAngle(combine(a, 1 - t, b, t))
   }
-  const shapes: Pt[][] = []
+  const shapes: Vec[][] = []
   const runs: Run[] = []
 
   for (const ring of LAND_RINGS) {
-    const points = ring.map(project)
-    const firstHidden = points.findIndex((p) => p.z <= 0)
+    const firstHidden = ring.findIndex((p) => visible(p) <= 0)
     if (firstHidden < 0) {
-      shapes.push(points)
+      shapes.push(ring)
       continue
     }
     let run: Run | null = null
-    for (let i = 0; i < points.length; i++) {
-      const a = points[(firstHidden + i) % points.length]
-      const b = points[(firstHidden + i + 1) % points.length]
-      if (a.z <= 0 && b.z > 0) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[(firstHidden + i) % ring.length]
+      const b = ring[(firstHidden + i + 1) % ring.length]
+      if (visible(a) <= 0 && visible(b) > 0) {
         const start = crossing(a, b)
-        run = { points: [limbPoint(start)], start, end: 0 }
+        run = { points: [horizonAt(start)], start, end: 0 }
       }
-      if (b.z > 0) run?.points.push(b)
+      if (visible(b) > 0) run?.points.push(b)
       else if (run) {
         run.end = crossing(a, b)
-        run.points.push(limbPoint(run.end))
+        run.points.push(horizonAt(run.end))
         runs.push(run)
         run = null
       }
@@ -156,10 +196,11 @@ function landPath({ r, cy, project }: View, minStep: number): string {
   }
 
   // Land is on the right of each outline, so hidden parts close clockwise along the horizon.
-  const clockwise = (from: number, to: number) => (from - to + 4 * Math.PI) % (2 * Math.PI)
+  // The tolerance stops an island on the horizon from closing the long way around.
+  const clockwise = (from: number, to: number) => ((from - to + 4 * Math.PI + 0.05) % (2 * Math.PI)) - 0.05
   for (const first of runs) {
     if (first.used) continue
-    const shape: Pt[] = []
+    const shape: Vec[] = []
     let current: Run = first
     do {
       current.used = true
@@ -169,23 +210,24 @@ function landPath({ r, cy, project }: View, minStep: number): string {
         .filter((run) => !run.used || run === first)
         .reduce((a, b) => (clockwise(end, b.start) < clockwise(end, a.start) ? b : a))
       const sweep = clockwise(end, next.start)
-      for (let s = 0.03; s < sweep; s += 0.03) shape.push(limbPoint(end - s))
+      for (let s = 0.02; s < sweep; s += 0.02) shape.push(horizonAt(end - s))
       current = next
     } while (current !== first)
     shapes.push(shape)
   }
 
-  return shapes
-    .map((shape) => toPath(shape, minStep))
-    .filter((d) => d.split(' ').length > 2)
-    .map((d) => d + 'Z')
-    .join('')
+  return shapes.map((shape) => toShape(clipBehindCamera(shape, camera).map(camera.project))).join('')
 }
 
-const HALO = 'stroke="white" stroke-width="7" stroke-linejoin="round" paint-order="stroke"'
+function horizonPath({ horizonAt, depth, project }: Camera): string {
+  const points = Array.from({ length: 361 }, (_, i) => horizonAt((270 - i) * RAD))
+    .filter((v) => depth(v) > MIN_DEPTH)
+    .map(project)
+  return toLine(points.filter((p) => p.x > -200 && p.x < W + 200 && p.y < BLEED + 200))
+}
 
 function label(text: string, x: number, y: number, anchor: 'start' | 'middle' | 'end'): string {
-  return `<text x="${Math.round(x)}" y="${Math.round(y)}" text-anchor="${anchor}" font-size="30" font-weight="800" ${HALO}>${text}</text>`
+  return `<text x="${Math.round(x)}" y="${Math.round(y)}" text-anchor="${anchor}" font-size="30" font-weight="800" stroke="white" stroke-width="7" stroke-linejoin="round" paint-order="stroke">${text}</text>`
 }
 
 // Null when the route is too short to read or does not fit. `from` and `to` must already be escaped.
@@ -196,25 +238,21 @@ export function buildGlobeSvg(
   const from = toVec(route.from.lat, route.from.lon)
   const to = toVec(route.to.lat, route.to.lon)
   const distance = angleBetween(from, to)
-  if (distance < ROUTE_MIN_RAD || distance > 175 * RAD) return null
+  if (distance < MIN_ROUTE || distance > 175 * RAD) return null
 
   const { progressPct } = opts
   const plane = route.plane ? toVec(route.plane.lat, route.plane.lon) : slerp(from, to, progressPct / 100)
   const flown = greatCircle(from, plane)
   const remaining = greatCircle(plane, to)
-  const isMap = distance < GLOBE_MIN_RAD
-  const path = [...greatCircle(from, to), ...(route.plane ? [...flown, ...remaining] : [])]
-  const view = isMap ? fitMap(path, distance) : fitView(path)
-  if (!view) return null
+  const camera = fitCamera([...greatCircle(from, to), ...(route.plane ? [...flown, ...remaining] : [])])
+  if (!camera) return null
 
-  const { project } = view
-  const frameR = isMap ? FRAME_R : view.r
+  const { project } = camera
   const a = project(from)
   const b = project(to)
   const p = project(plane)
   const [tail, nose] = progressPct < 50 ? [p, project(slerp(plane, to, 0.03))] : [project(slerp(plane, from, 0.03)), p]
   const angle = Math.atan2(nose.y - tail.y, nose.x - tail.x)
-  const heading = (angle / RAD).toFixed(0)
 
   // The percentage sits beside the plane, on the upper side of the route.
   const side = Math.cos(angle) < 0 ? -1 : 1
@@ -222,19 +260,16 @@ export function buildGlobeSvg(
   const pctY = -Math.cos(angle) * side
   const pctAnchor = Math.abs(pctX) < 0.4 ? 'middle' : pctX > 0 ? 'start' : 'end'
 
-  const flownPath = progressPct > 0 ? toPath(flown.map(project)) : ''
-  const remainingPath = progressPct < 100 ? toPath(remaining.map(project)) : ''
+  const flownPath = progressPct > 0 ? toLine(flown.map(project)) : ''
+  const remainingPath = progressPct < 100 ? toLine(remaining.map(project)) : ''
   const airportLabel = (text: string, at: Pt, other: Pt, parked: boolean) => {
     if (parked) return label(text, at.x, at.y - 44, 'middle')
     return at.x < other.x ? label(text, at.x - 18, at.y + 10, 'end') : label(text, at.x + 18, at.y + 10, 'start')
   }
 
   return `<svg class="globe-svg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
-      <clipPath id="globe-frame"><circle cx="${W / 2}" cy="${Math.round(frameR + 4)}" r="${Math.round(frameR)}" /></clipPath>
-      <g clip-path="url(#globe-frame)" stroke-linejoin="round">
-        <path d="${landPath(view, isMap ? 3 : 4)}" fill="#c4c4c4" stroke="#777" stroke-width="1.5" fill-rule="evenodd" />
-      </g>
-      <circle cx="${W / 2}" cy="${Math.round(frameR + 4)}" r="${Math.round(frameR)}" fill="none" stroke="black" stroke-width="4" />
+      <path d="${landPath(camera)}" fill="#c4c4c4" stroke="#777" stroke-width="1.5" stroke-linejoin="round" fill-rule="evenodd" />
+      <path d="${horizonPath(camera)}" fill="none" stroke="black" stroke-width="4" />
       <g fill="none" stroke-linecap="round" stroke-linejoin="round">
         <path d="${flownPath}${remainingPath}" stroke="white" stroke-width="13" />
         <path d="${remainingPath}" stroke="black" stroke-width="5" stroke-dasharray="1 12" />
@@ -242,7 +277,7 @@ export function buildGlobeSvg(
       </g>
       <circle cx="${Math.round(a.x)}" cy="${Math.round(a.y)}" r="9" stroke="white" stroke-width="3" />
       <circle cx="${Math.round(b.x)}" cy="${Math.round(b.y)}" r="8" fill="white" stroke="black" stroke-width="5" />
-      <g transform="translate(${Math.round(p.x)},${Math.round(p.y)}) rotate(${heading})" stroke="white" stroke-width="2.4" paint-order="stroke">${planeArcPath(3.2)}</g>
+      <g transform="translate(${Math.round(p.x)},${Math.round(p.y)}) rotate(${(angle / RAD).toFixed(0)})" stroke="white" stroke-width="2.4" paint-order="stroke">${planeArcPath(3.2)}</g>
       ${airportLabel(opts.from, a, b, progressPct === 0)}
       ${airportLabel(opts.to, b, a, progressPct === 100)}
       ${opts.pctLabel ? label(opts.pctLabel, p.x + pctX * 38, p.y + 10 + pctY * 54, pctAnchor) : ''}
