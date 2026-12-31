@@ -28,6 +28,9 @@ const PROVIDERS: Record<
 type Lookup = { data: AeroFlightContract | null; stale: boolean }
 const HOUR = 3600000
 
+// AeroDataBox refused the flight with HTTP 451. The refusal is kept for 24 hours.
+export class RestrictedError extends Error {}
+
 // Rank the operation before comparing update timestamps across codeshares.
 function rank(flight: AeroFlightContract, now = Date.now()) {
   const dep = getDepartureUtcMs(flight)
@@ -195,7 +198,8 @@ export class AeroClient {
 
       if (!res.ok) {
         logger.warn(`[AERO] Flight lookup failed for ${searchBy} ${flightNumber}: ${res.status} ${res.statusText}`)
-        throw new Error(`Flight lookup failed: ${res.status} ${res.statusText}`)
+        const message = `Flight lookup failed: ${res.status} ${res.statusText}`
+        throw res.status === 451 ? new RestrictedError(message) : new Error(message)
       }
 
       const flights = (await res.json()) as AeroFlightContract[]
@@ -215,6 +219,7 @@ export class AeroClient {
   }
 
   private expiresAt(entry: CacheEntry) {
+    if (entry.restricted) return entry.expiresAt
     // Entering the departure window may shorten a TTL. Leaving it must never revive an expired result.
     entry.expiresAt = Math.min(entry.expiresAt, entry.at + this.getTtl(entry.data))
     return entry.expiresAt
@@ -248,6 +253,7 @@ export class AeroClient {
     const cached = this.cache.get(key)
     if (cached && Date.now() < this.expiresAt(cached)) {
       this.record(cached.data ? 'hit' : 'negative')
+      if (cached.restricted) throw new RestrictedError(`${searchBy} ${flightNumber} is restricted`)
       return { data: cached.data, stale: false }
     }
     const existing = this.inflight.get(key)
@@ -267,6 +273,12 @@ export class AeroClient {
       })
       .catch((err) => {
         this.record('failure')
+        if (err instanceof RestrictedError) {
+          // Replaces any earlier data, so a refused flight is never shown as stale
+          const at = Date.now()
+          this.cache.set(key, { data: null, at, expiresAt: at + 24 * HOUR, restricted: true })
+          throw err
+        }
         if (cached?.data && this.usable(cached)) {
           logger.warn(`[AERO] Fetch failed for ${flightNumber}, returning stale cache: ${String(err)}`)
           return { data: cached.data, stale: true }

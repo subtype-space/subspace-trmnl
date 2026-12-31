@@ -92,6 +92,7 @@ export type CacheEntry = {
   data: AeroFlightContract | null
   at: number
   expiresAt: number
+  restricted?: boolean // AeroDataBox answered 451
 }
 
 export type FlightDisplayData = {

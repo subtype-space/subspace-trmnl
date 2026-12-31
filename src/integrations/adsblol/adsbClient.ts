@@ -39,7 +39,7 @@ function isAirborne(a: RawAircraft) {
 }
 
 export class AdsbClient {
-  private readonly cache = new Map<string, { at: number; plane: Promise<Plane | null> }>()
+  private readonly cache = new Map<string, { at: number; planes: Promise<Plane[]> }>()
   private blockedUntil = 0
 
   constructor(private readonly apiKey: string) {}
@@ -48,18 +48,18 @@ export class AdsbClient {
     for (const [key, entry] of this.cache) if (Date.now() - entry.at >= CACHE_MS) this.cache.delete(key)
   }
 
-  // Closest airborne plane, or null when there is none. Throws when adsb.lol is unavailable.
-  closest(lat: number, lon: number): Promise<Plane | null> {
+  // Airborne planes, closest first. Throws when adsb.lol is unavailable.
+  nearest(lat: number, lon: number): Promise<Plane[]> {
     const key = `${lat},${lon}`
     const cached = this.cache.get(key)
-    if (cached && Date.now() - cached.at < CACHE_MS) return cached.plane
-    const plane = this.fetchClosest(lat, lon)
-    this.cache.set(key, { at: Date.now(), plane })
-    plane.catch(() => this.cache.delete(key))
-    return plane
+    if (cached && Date.now() - cached.at < CACHE_MS) return cached.planes
+    const planes = this.fetchNearest(lat, lon)
+    this.cache.set(key, { at: Date.now(), planes })
+    planes.catch(() => this.cache.delete(key))
+    return planes
   }
 
-  private async fetchClosest(lat: number, lon: number): Promise<Plane | null> {
+  private async fetchNearest(lat: number, lon: number): Promise<Plane[]> {
     if (Date.now() < this.blockedUntil) throw new Error('adsb.lol quota reached')
     const res = await fetch(`https://api.adsb.lol/v2/point/${lat}/${lon}/${RADIUS_NM}`, {
       headers: this.apiKey ? { 'x-api-key': this.apiKey } : {},
@@ -73,21 +73,22 @@ export class AdsbClient {
     if (!res.ok) throw new Error(`adsb.lol lookup failed: ${res.status}`)
 
     const { ac = [] } = (await res.json()) as { ac?: RawAircraft[] }
-    const [a] = ac.filter((a) => a.flight?.trim() && a.seen_pos <= 60 && isAirborne(a)).sort((a, b) => a.dst - b.dst)
-    if (!a) return null
-    return {
-      callsign: a.flight!.trim(),
-      reg: a.r,
-      type: a.t,
-      lat: a.lat,
-      lon: a.lon,
-      altitudeFt: a.alt_baro as number,
-      speedKt: a.gs!,
-      track: a.track,
-      distanceNm: a.dst,
-      bearing: a.dir,
-      seenAt: Date.now() - a.seen_pos * 1000,
-    }
+    return ac
+      .filter((a) => a.flight?.trim() && a.seen_pos <= 60 && isAirborne(a))
+      .sort((a, b) => a.dst - b.dst)
+      .map((a) => ({
+        callsign: a.flight!.trim(),
+        reg: a.r,
+        type: a.t,
+        lat: a.lat,
+        lon: a.lon,
+        altitudeFt: a.alt_baro as number,
+        speedKt: a.gs!,
+        track: a.track,
+        distanceNm: a.dst,
+        bearing: a.dir,
+        seenAt: Date.now() - a.seen_pos * 1000,
+      }))
   }
 }
 

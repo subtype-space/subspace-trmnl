@@ -307,3 +307,15 @@ it('names the failed lookup in the log', async () => {
     warn.mockRestore()
   }
 })
+
+it('never serves earlier data as stale after a 451', async () => {
+  const c = client()
+  const read = () => c.getFlightCached('number', 'UA123')
+  fetchMock.mockResolvedValueOnce(Response.json([flight])).mockResolvedValueOnce(new Response(null, { status: 451 }))
+  await read()
+  vi.advanceTimersByTime(16 * minute)
+  await expect(read()).rejects.toThrow('451')
+  c.prune()
+  await expect(read()).rejects.toThrow('restricted')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
