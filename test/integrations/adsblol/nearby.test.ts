@@ -88,8 +88,8 @@ it('picks the closest airborne plane and skips parked, slow, low, stale and unna
     plane,
   ]
   const client = new AdsbClient('adsb-key')
-  expect((await client.closest(40, -80))?.callsign).toBe('UAL12')
-  await client.closest(40, -80)
+  expect((await client.nearest(40, -80)).map((p) => p.callsign)).toEqual(['UAL12', 'FAR1'])
+  await client.nearest(40, -80)
   expect(fetchMock).toHaveBeenCalledTimes(1)
   expect(fetchMock.mock.calls[0][1]?.headers).toEqual({ 'x-api-key': 'adsb-key' })
 })
@@ -97,8 +97,8 @@ it('picks the closest airborne plane and skips parked, slow, low, stale and unna
 it('stops calling adsb.lol until Retry-After passes', async () => {
   fetchMock.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '120' } }))
   const client = new AdsbClient('')
-  await expect(client.closest(40, -80)).rejects.toThrow('429')
-  await expect(client.closest(40, -80)).rejects.toThrow('quota')
+  await expect(client.nearest(40, -80)).rejects.toThrow('429')
+  await expect(client.nearest(40, -80)).rejects.toThrow('quota')
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
@@ -291,4 +291,90 @@ it('validates, rounds and keeps the location', async () => {
   expect(res.send.mock.calls[0][0]).toContain('value="38.95, -77.46"')
   await post({ location: '' })
   expect((await saved())?.location).toBeUndefined()
+})
+
+// Two airline planes, closest first. `answer` replies to each AeroDataBox lookup by callsign or flight number.
+const second = { ...plane, flight: 'DAL34', r: 'N2DL', dst: 8 }
+const answerAero = (answer: (id: string) => Response | Promise<Response>) => {
+  aircraft = [plane, second]
+  fetchMock.mockImplementation(async (url) =>
+    url.includes('adsb.lol') ? respond(url) : answer(url.match(/flights\/\w+\/(\w+)/)![1])
+  )
+}
+const refusal = () => new Response(null, { status: 451 })
+const lookedUp = () => aeroCalls().map((url) => url.match(/flights\/\w+\/(\w+)/)![1])
+
+it('451 on the closest plane: shows the next one, and skips the refused callsign for 24 hours', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-05-01T00:00Z') })
+  answerAero((id) => (id === 'UAL12' ? refusal() : Response.json([{ ...flight, number: 'UA 34' }])))
+  const html = await markup()
+  expect(html).toContain('UA 34')
+  expect(html).not.toContain('UAL12')
+  expect(lookedUp()).toEqual(['UAL12', 'DAL34'])
+
+  // The daily cap (2 lookups here) is used up, so this comes from the cache
+  expect(await markup()).toContain('UA 34')
+  expect(lookedUp()).toEqual(['UAL12', 'DAL34'])
+
+  vi.setSystemTime(Date.parse('2026-05-01T23:59Z'))
+  await markup()
+  expect(lookedUp().filter((id) => id === 'UAL12')).toHaveLength(1)
+  vi.setSystemTime(Date.parse('2026-05-02T00:01Z'))
+  await markup()
+  expect(lookedUp().filter((id) => id === 'UAL12')).toHaveLength(2)
+})
+
+it('a remembered refusal does not use the extra lookup', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-05-01T12:00Z') })
+  answerAero((id) => (id === 'GOOD1' ? Response.json([{ ...flight, number: 'UA 77' }]) : refusal()))
+  await markup()
+  expect(lookedUp()).toEqual(['UAL12', 'DAL34'])
+  // Next day, so the cap is reset. Both refusals are remembered and a new one comes before the good plane.
+  vi.setSystemTime(Date.parse('2026-05-02T06:00Z'))
+  aircraft = [plane, second, { ...second, flight: 'NEW1', dst: 9 }, { ...second, flight: 'GOOD1', dst: 10 }]
+  expect(await markup()).toContain('UA 77')
+  expect(lookedUp()).toEqual(['UAL12', 'DAL34', 'NEW1', 'GOOD1'])
+})
+
+it('two 451s: stops there, and gives the turn to a saved flight when there is one', async () => {
+  answerAero((id) => (id === 'UA1' ? Response.json(flights) : refusal()))
+  aircraft.push({ ...second, flight: 'JBU56', dst: 9 })
+  const html = await markup()
+  expect(html).toContain('No flight available')
+  expect(html).not.toMatch(/UAL12|DAL34|JBU56/)
+  expect(lookedUp()).toEqual(['UAL12', 'DAL34'])
+  await save({ flight_numbers: 'UA1' })
+  for (const html of [await markup(), await markup()]) expect(html).toContain('UA 12')
+})
+
+it('451, then the daily cap: no second lookup and no refused plane', async () => {
+  const { recordFlightUsage } = await import('../../../src/utils/dbConnector.js')
+  recordFlightUsage('nearby')
+  answerAero(refusal)
+  const html = await markup()
+  expect(html).toContain('No flight available')
+  expect(html).not.toMatch(/UAL12|DAL34/)
+  expect(lookedUp()).toEqual(['UAL12'])
+})
+
+it('a slow route lookup shows the plane without a route, and is tried again on the next refresh', async () => {
+  let slow = true
+  answerAero(() => {
+    if (slow) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    return Response.json(flights)
+  })
+  const html = await markup()
+  expect(html).toContain('UAL12')
+  expect(html).toContain('35,000 ft')
+  expect(html).not.toContain('EWR')
+  slow = false
+  expect(await markup()).toContain('EWR')
+  expect(lookedUp()).toEqual(['UAL12', 'UAL12'])
+})
+
+it('saved flight refused with 451: says so and does not look it up again', async () => {
+  await save({ flight_numbers: 'UA1', preferences: {} })
+  answerAero(refusal)
+  for (const html of [await markup(), await markup()]) expect(html).toContain('Flight data restricted')
+  expect(lookedUp()).toEqual(['UA1'])
 })

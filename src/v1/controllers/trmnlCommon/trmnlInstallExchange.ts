@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import { RequestHandler } from 'express'
-import { logger } from '../../../utils/logger.js'
+import { logger, redactUrl } from '../../../utils/logger.js'
 import { storeTrmnlToken } from '../../../utils/dbConnector.js'
 
 const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex')
@@ -17,7 +17,7 @@ const ALLOWED_CALLBACK_HOSTS = new Set(['usetrmnl.com', 'www.usetrmnl.com', 'trm
  */
 export function createTrmnlInstallController(clientId: string, clientSecret: string, logTag: string): RequestHandler {
   return async (req, res): Promise<void> => {
-    logger.debug(`${logTag} Incoming install request`, { query: req.query })
+    logger.debug(`${logTag} Incoming install request`, redactUrl(req.originalUrl))
     const token = req.query.code as string | undefined
     const callback = req.query.installation_callback_url as string
 
@@ -82,7 +82,7 @@ export function createTrmnlInstallController(clientId: string, clientSecret: str
     logger.debug(hash)
     await storeTrmnlToken(hash)
 
-    logger.debug(`${logTag} Redirecting user back to`, url.toString())
+    logger.debug(`${logTag} Redirecting user back to`, redactUrl(url.toString()))
     res.redirect(url.toString())
   }
 }

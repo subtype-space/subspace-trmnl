@@ -1,6 +1,6 @@
 import rateLimit, { RateLimitRequestHandler } from 'express-rate-limit'
 import { Request, Response } from 'express'
-import { logger } from './logger.js'
+import { logger, redactUrl } from './logger.js'
 import { getTRMNLIPs } from '../auth/trmnlAuth.js'
 
 function getClientIp(req: Request): string {
@@ -19,7 +19,7 @@ export const rateLimiter: RateLimitRequestHandler = rateLimit({
       return 60
     }
     logger.info(`Rate limit check for anon - ${ip}`)
-    logger.info(`${req.method} ${req.originalUrl}`)
+    logger.info(`${req.method} ${redactUrl(req.originalUrl)}`)
     return 10
   },
   keyGenerator: (req: Request) => `ip:${getClientIp(req)}`,

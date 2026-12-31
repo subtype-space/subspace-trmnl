@@ -4,6 +4,7 @@ import { buildFlightDisplayData } from '../../../src/integrations/aerodatabox/st
 import { renderMarkup } from '../../../src/integrations/aerodatabox/renderer.js'
 import { Rotation, targetsFor } from '../../../src/integrations/aerodatabox/rotation.js'
 import type { AeroFlightContract } from '../../../src/types/aerodatabox/types.js'
+import { logger } from '../../../src/utils/logger.js'
 
 const minute = 60000
 const flight: AeroFlightContract = {
@@ -292,4 +293,29 @@ it.each(['2026-05-02 05:54', '2026-05-02 05:54Z'])('reads position time %s as UT
   } finally {
     vi.unstubAllEnvs()
   }
+})
+
+it('names the failed lookup in the log', async () => {
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
+  try {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 451 })).mockRejectedValueOnce(new Error('offline'))
+    await expect(client().getFlight('callsign', 'ABC123')).rejects.toThrow('451')
+    expect(warn).toHaveBeenLastCalledWith(expect.stringContaining('failed for callsign ABC123: 451'))
+    await expect(client().getFlight('reg', 'N12345')).rejects.toThrow('offline')
+    expect(warn).toHaveBeenLastCalledWith(expect.stringContaining('failed for reg N12345: Error: offline'))
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+it('never serves earlier data as stale after a 451', async () => {
+  const c = client()
+  const read = () => c.getFlightCached('number', 'UA123')
+  fetchMock.mockResolvedValueOnce(Response.json([flight])).mockResolvedValueOnce(new Response(null, { status: 451 }))
+  await read()
+  vi.advanceTimersByTime(16 * minute)
+  await expect(read()).rejects.toThrow('451')
+  c.prune()
+  await expect(read()).rejects.toThrow('restricted')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
 })

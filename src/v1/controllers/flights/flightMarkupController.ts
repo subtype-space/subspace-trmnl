@@ -5,7 +5,7 @@ import { logger } from '../../../utils/logger.js'
 import { getFlightSettingsByUuid, nearbyLookupsToday, recordFlightUsage } from '../../../utils/dbConnector.js'
 import { parseTrmnlMeta } from '../../../utils/trmnlMeta.js'
 import { AdsbClient, isTailCallsign, nearbyLabel, withPlane } from '../../../integrations/adsblol/adsbClient.js'
-import { AeroClient } from '../../../integrations/aerodatabox/aeroClient.js'
+import { AeroClient, RestrictedError } from '../../../integrations/aerodatabox/aeroClient.js'
 import { buildFlightDisplayData } from '../../../integrations/aerodatabox/statusMapper.js'
 import { renderMarkup } from '../../../integrations/aerodatabox/renderer.js'
 import { MAX_TRACKED, NEARBY, Rotation, targetsFor } from '../../../integrations/aerodatabox/rotation.js'
@@ -50,27 +50,41 @@ function emptyFlightDisplay(flightNumber: string, airlineCode: string, status: s
 
 // Closest airborne plane to the saved location, or null when there is none.
 // adsb.lol finds the plane and AeroDataBox identifies the flight. Throws when either is unavailable or over its limit.
-// A plane AeroDataBox doesn't know is shown without a route.
+// A plane AeroDataBox doesn't know, or is too slow to answer for, is shown without a route.
+// A plane it refuses (451) is never shown. The next closest is tried, with one extra lookup at most.
 async function nearbyFlight(
   client: AeroClient,
   { lat, lon }: NonNullable<FlightPreferences['location']>,
   prefs: FlightPreferences,
   timeZone?: string
 ): Promise<FlightDisplayData | null> {
-  const plane = await adsbClient.closest(lat, lon)
-  if (!plane) return null
-  const isTail = isTailCallsign(plane)
-  let flight = null
-  if (!isTail) {
-    // Each lookup costs 2 units
-    const canFetch = () => (nearbyLookupsToday() + 1) * 2 <= config.aerodatabox.nearbyDailyUnits
-    flight = (await client.getFlightCached('callsign', plane.callsign, plane, canFetch)).data
+  let lookups = 0
+  // Asked only when the cache has no answer, so remembered refusals are free. Each lookup costs 2 units.
+  const canFetch = () => lookups++ < 2 && (nearbyLookupsToday() + 1) * 2 <= config.aerodatabox.nearbyDailyUnits
+  let refused: RestrictedError | undefined
+  for (const plane of await adsbClient.nearest(lat, lon)) {
+    const isTail = isTailCallsign(plane)
+    let flight = null
+    if (!isTail) {
+      try {
+        flight = (await client.getFlightCached('callsign', plane.callsign, plane, canFetch)).data
+      } catch (e) {
+        if (e instanceof RestrictedError) {
+          refused = e
+          continue
+        }
+        // Not cached, so the next refresh looks up the route again
+        if ((e as Error)?.name !== 'TimeoutError') throw refused ?? e
+      }
+    }
+    const data = buildFlightDisplayData(withPlane(flight, plane), prefs)
+    // Below 10,000 ft the mapper needs a route to tell climbing from descending
+    if (!flight && data.status === 'Climbing') data.status = 'In Flight'
+    // Altitude and speed matter more than a gate for a plane overhead
+    return { ...data, airportInfo: [], byTail: isTail, nearby: nearbyLabel(plane, prefs, timeZone) }
   }
-  const data = buildFlightDisplayData(withPlane(flight, plane), prefs)
-  // Below 10,000 ft the mapper needs a route to tell climbing from descending
-  if (!flight && data.status === 'Climbing') data.status = 'In Flight'
-  // Altitude and speed matter more than a gate for a plane overhead
-  return { ...data, airportInfo: [], byTail: isTail, nearby: nearbyLabel(plane, prefs, timeZone) }
+  if (refused) throw refused
+  return null
 }
 
 export const flightMarkupController: RequestHandler = async (req, res) => {
@@ -141,7 +155,7 @@ export const flightMarkupController: RequestHandler = async (req, res) => {
       }
     } catch (e) {
       logger.warn('[AERO] Closest flight lookup failed', String(e))
-      message = 'Flights overhead temporarily unavailable'
+      message = e instanceof RestrictedError ? 'No flight available' : 'Flights overhead temporarily unavailable'
     }
     if (targets.length === 1) {
       send(null, message)
@@ -163,7 +177,10 @@ export const flightMarkupController: RequestHandler = async (req, res) => {
       : { ...emptyFlightDisplay(flightNumber, airlineCode, notFound), notFound: true }
   } catch (e) {
     logger.warn(`[AERO] Failed to fetch data for ${flightNumber}`, String(e))
-    displayData = emptyFlightDisplay(flightNumber, airlineCode, 'Data unavailable')
+    displayData =
+      e instanceof RestrictedError
+        ? { ...emptyFlightDisplay(flightNumber, airlineCode, 'Flight data restricted'), notFound: true }
+        : emptyFlightDisplay(flightNumber, airlineCode, 'Data unavailable')
   }
   displayData.byTail = searchBy === 'reg'
   if (displayData.byTail && displayData.flightIata !== flightNumber) displayData.trackedTail = flightNumber
