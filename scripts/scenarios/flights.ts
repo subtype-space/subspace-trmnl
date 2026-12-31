@@ -25,6 +25,7 @@ const baseFlight: FlightDisplayData = {
   minsRemaining: 138,
   progressPct: 62,
   lastUpdated: '28m ago',
+  route: { from: { lat: 42.36, lon: -71.01 }, to: { lat: 37.62, lon: -122.38 } },
 }
 
 // Each scenario exercises a different schedule/data state: the on-time verdict (15-min rule),
@@ -130,6 +131,7 @@ export const scenarios: Scenario[] = [
       dayOffset: 1,
       depAirport: 'SFO',
       arrAirport: 'BOS',
+      route: { from: { lat: 37.62, lon: -122.38 }, to: { lat: 42.36, lon: -71.01 } },
       status: 'Delayed',
       altitudeFt: '--',
       speedMph: '--',

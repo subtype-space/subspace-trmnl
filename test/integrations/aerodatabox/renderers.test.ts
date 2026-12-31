@@ -133,6 +133,39 @@ describe('renderMarkup', () => {
     expect(out).not.toContain('>--<')
   })
 
+  describe('globe', () => {
+    const BOS = { lat: 42.36, lon: -71.01 }
+    const SFO = { lat: 37.62, lon: -122.38 }
+    const JFK = { lat: 40.64, lon: -73.78 }
+    const SIN = { lat: 1.36, lon: 103.99 }
+    const render = (over: object, variant: 'full' | 'half_horizontal' = 'full') =>
+      renderMarkup({ ...sampleFlight, route: { from: BOS, to: SFO }, ...over }, variant, 'https://example.com')
+
+    it('replaces the arc on long routes, on the full layout only', () => {
+      const out = render({})
+      expect(out).toContain('class="globe-svg"')
+      expect(out).toContain('>62%</text>')
+      expect(out).not.toContain('class="arc-svg"')
+      expect(out).not.toMatch(/NaN|Infinity/)
+      expect(render({ route: { from: JFK, to: SIN } })).toContain('class="globe-svg"')
+      expect(render({}, 'half_horizontal')).not.toContain('class="globe-svg"')
+    })
+
+    it('keeps the arc when the route is short or unknown, or progress is unknown', () => {
+      for (const over of [{ route: { from: BOS, to: JFK } }, { route: undefined }, { progressPct: null }]) {
+        const out = render(over)
+        expect(out).toContain('class="arc-svg"')
+        expect(out).not.toContain('class="globe-svg"')
+      }
+      expect(render({ suspended: true })).not.toContain('class="globe-svg"')
+    })
+
+    it('moves the plane to its reported position', () => {
+      const planeAt = (html: string) => html.match(/<g transform="translate\(([^)]+)\)/)?.[1]
+      expect(planeAt(render({ route: { from: BOS, to: SFO, plane: { lat: 35, lon: -95 } } }))).not.toBe(planeAt(render({})))
+    })
+  })
+
   it('keeps the tail number visible beside a logo', () => {
     const out = renderMarkup({ ...sampleFlight, trackedTail: 'N12345' }, 'full', 'https://example.com')
     expect(out).toContain('<span class="airline-name airline-name--tail">Tail N12345</span>')

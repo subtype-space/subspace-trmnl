@@ -1,0 +1,214 @@
+import type { FlightDisplayData } from '../../types/aerodatabox/types.js'
+import { LAND } from './land.js'
+import { planeArcPath } from './formatters.js'
+
+type Vec = [number, number, number]
+type Pt = { x: number; y: number; z: number }
+type GlobeRoute = NonNullable<FlightDisplayData['route']>
+
+const RAD = Math.PI / 180
+const W = 1020
+const H = 250 // the route fits in this band, the land continues below it
+const BLEED = 540
+const MIN_ROUTE_RAD = 1500 / 6371 // shorter routes are too small to read on a globe
+
+const toVec = (lat: number, lon: number): Vec => [
+  Math.cos(lat * RAD) * Math.cos(lon * RAD),
+  Math.cos(lat * RAD) * Math.sin(lon * RAD),
+  Math.sin(lat * RAD),
+]
+const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const angleBetween = (a: Vec, b: Vec) => Math.acos(Math.max(-1, Math.min(1, dot(a, b))))
+
+function slerp(a: Vec, b: Vec, t: number): Vec {
+  const w = angleBetween(a, b)
+  if (w < 1e-6) return a
+  const p = Math.sin((1 - t) * w) / Math.sin(w)
+  const q = Math.sin(t * w) / Math.sin(w)
+  return [p * a[0] + q * b[0], p * a[1] + q * b[1], p * a[2] + q * b[2]]
+}
+
+const greatCircle = (a: Vec, b: Vec) => Array.from({ length: 41 }, (_, i) => slerp(a, b, i / 40))
+
+// Long edges are split so that they follow the curve of the globe.
+const LAND_RINGS: Vec[][] = LAND.split(';').map((ring) => {
+  const points = ring.split(' ').map((p) => {
+    const [lon, lat] = p.split(',').map(Number)
+    return toVec(lat / 10, lon / 10)
+  })
+  return points.flatMap((p, i) => {
+    const next = points[(i + 1) % points.length]
+    const steps = Math.ceil(angleBetween(p, next) / (3 * RAD)) || 1
+    return Array.from({ length: steps }, (_, j) => slerp(p, next, j / steps))
+  })
+})
+
+type View = { r: number; project: (v: Vec) => Pt }
+
+const combine = (a: Vec, p: number, b: Vec, q: number): Vec => [a[0] * p + b[0] * q, a[1] * p + b[1] * q, a[2] * p + b[2] * q]
+const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+// `roll` turns the globe away from north-up, `tilt` moves `mid` toward the horizon. Both are in degrees.
+function makeView(mid: Vec, r: number, tilt: number, roll: number): View {
+  const lon = Math.atan2(mid[1], mid[0])
+  const east: Vec = [-Math.sin(lon), Math.cos(lon), 0]
+  const midUp = combine(cross(mid, east), Math.cos(roll * RAD), east, Math.sin(roll * RAD))
+  const front = combine(mid, Math.cos(tilt * RAD), midUp, -Math.sin(tilt * RAD))
+  const up = combine(midUp, Math.cos(tilt * RAD), mid, Math.sin(tilt * RAD))
+  const right = cross(up, front)
+  return { r, project: (v) => ({ x: W / 2 + r * dot(v, right), y: r + 4 - r * dot(v, up), z: dot(v, front) }) }
+}
+
+const ROLLS = [0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75, 90]
+
+// The largest globe that shows the whole route inside the band, rolled only when north-up does not fit.
+function fitView(route: Vec[]): View | null {
+  const mid = route[Math.floor(route.length / 2)]
+  const samples = route.filter((_, i) => i % 5 === 0 || i === route.length - 1)
+  for (const roll of ROLLS) {
+    for (let r = W * 1.5; r >= 240; r *= 0.95) {
+      let best: { view: View; offset: number } | null = null
+      for (let tilt = 0; tilt <= 80; tilt += 2) {
+        const view = makeView(mid, r, tilt, roll)
+        const points = samples.map(view.project)
+        if (points.some((p) => p.z < 0.08 || p.x < 170 || p.x > W - 170 || p.y < 40 || p.y > H - 25)) continue
+        const ys = points.map((p) => p.y)
+        const offset = Math.abs((Math.min(...ys) + Math.max(...ys)) / 2 - H * 0.55)
+        if (!best || offset < best.offset) best = { view, offset }
+      }
+      if (best) return best.view
+    }
+  }
+  return null
+}
+
+function toPath(points: { x: number; y: number }[]): string {
+  let d = ''
+  let last = { x: Infinity, y: Infinity }
+  for (const p of points) {
+    const onScreen = p.x > -10 && p.x < W + 10 && p.y < BLEED
+    if (Math.hypot(p.x - last.x, p.y - last.y) < (onScreen ? 2 : 40)) continue
+    d += `${d ? 'L' : 'M'}${Math.round(p.x)},${Math.round(p.y)}`
+    last = p
+  }
+  return d
+}
+
+type Run = { points: Pt[]; start: number; end: number; used?: boolean }
+
+function landPath({ r, project }: View): string {
+  const limbPoint = (angle: number): Pt => ({ x: W / 2 + r * Math.cos(angle), y: r + 4 - r * Math.sin(angle), z: 0 })
+  const angleOf = (p: Pt) => Math.atan2(r + 4 - p.y, p.x - W / 2)
+  const crossing = (a: Pt, b: Pt) => {
+    const t = a.z / (a.z - b.z)
+    return angleOf({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: 0 })
+  }
+  const shapes: Pt[][] = []
+  const runs: Run[] = []
+
+  for (const ring of LAND_RINGS) {
+    const points = ring.map(project)
+    const firstHidden = points.findIndex((p) => p.z <= 0)
+    if (firstHidden < 0) {
+      shapes.push(points)
+      continue
+    }
+    let run: Run | null = null
+    for (let i = 0; i < points.length; i++) {
+      const a = points[(firstHidden + i) % points.length]
+      const b = points[(firstHidden + i + 1) % points.length]
+      if (a.z <= 0 && b.z > 0) {
+        const start = crossing(a, b)
+        run = { points: [limbPoint(start)], start, end: 0 }
+      }
+      if (b.z > 0) run?.points.push(b)
+      else if (run) {
+        run.end = crossing(a, b)
+        run.points.push(limbPoint(run.end))
+        runs.push(run)
+        run = null
+      }
+    }
+  }
+
+  // Land is on the right of each outline, so hidden parts close clockwise along the horizon.
+  const clockwise = (from: number, to: number) => (from - to + 4 * Math.PI) % (2 * Math.PI)
+  for (const first of runs) {
+    if (first.used) continue
+    const shape: Pt[] = []
+    let current: Run = first
+    do {
+      current.used = true
+      shape.push(...current.points)
+      const { end } = current
+      const next = runs
+        .filter((run) => !run.used || run === first)
+        .reduce((a, b) => (clockwise(end, b.start) < clockwise(end, a.start) ? b : a))
+      const sweep = clockwise(end, next.start)
+      for (let s = 0.03; s < sweep; s += 0.03) shape.push(limbPoint(end - s))
+      current = next
+    } while (current !== first)
+    shapes.push(shape)
+  }
+
+  return shapes
+    .filter((shape) => shape.some((p) => p.x > 0 && p.x < W && p.y < BLEED))
+    .map(toPath)
+    .filter((d) => d.split('L').length > 3)
+    .map((d) => d + 'Z')
+    .join('')
+}
+
+const HALO = 'stroke="white" stroke-width="7" stroke-linejoin="round" paint-order="stroke"'
+
+function label(text: string, x: number, y: number, anchor: 'start' | 'middle' | 'end'): string {
+  return `<text x="${Math.round(x)}" y="${Math.round(y)}" text-anchor="${anchor}" font-size="30" font-weight="800" ${HALO}>${text}</text>`
+}
+
+// Null when the route is too short to read or does not fit. `from` and `to` must already be escaped.
+export function buildGlobeSvg(
+  route: GlobeRoute,
+  opts: { from: string; to: string; progressPct: number; pctLabel?: string }
+): string | null {
+  const from = toVec(route.from.lat, route.from.lon)
+  const to = toVec(route.to.lat, route.to.lon)
+  const distance = angleBetween(from, to)
+  if (distance < MIN_ROUTE_RAD || distance > 175 * RAD) return null
+
+  const { progressPct } = opts
+  const plane = route.plane ? toVec(route.plane.lat, route.plane.lon) : slerp(from, to, progressPct / 100)
+  const flown = greatCircle(from, plane)
+  const remaining = greatCircle(plane, to)
+  const view = fitView([...greatCircle(from, to), ...(route.plane ? [...flown, ...remaining] : [])])
+  if (!view) return null
+
+  const { project, r } = view
+  const a = project(from)
+  const b = project(to)
+  const p = project(plane)
+  const [tail, nose] = progressPct < 50 ? [p, project(slerp(plane, to, 0.03))] : [project(slerp(plane, from, 0.03)), p]
+  const heading = (Math.atan2(nose.y - tail.y, nose.x - tail.x) / RAD).toFixed(0)
+
+  const flownPath = progressPct > 0 ? toPath(flown.map(project)) : ''
+  const remainingPath = progressPct < 100 ? toPath(remaining.map(project)) : ''
+  const airportLabel = (text: string, at: Pt, other: Pt, parked: boolean) => {
+    if (parked) return label(text, at.x, at.y - 44, 'middle')
+    return at.x < other.x ? label(text, at.x - 18, at.y + 10, 'end') : label(text, at.x + 18, at.y + 10, 'start')
+  }
+
+  return `<svg class="globe-svg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+      <path d="${landPath(view)}" fill="#c4c4c4" stroke="#777" stroke-width="1.5" stroke-linejoin="round" fill-rule="evenodd" />
+      <circle cx="${W / 2}" cy="${Math.round(r + 4)}" r="${Math.round(r)}" fill="none" stroke="black" stroke-width="4" />
+      <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path d="${flownPath}${remainingPath}" stroke="white" stroke-width="13" />
+        <path d="${remainingPath}" stroke="black" stroke-width="5" stroke-dasharray="1 12" />
+        <path d="${flownPath}" stroke="black" stroke-width="6" />
+      </g>
+      <circle cx="${Math.round(a.x)}" cy="${Math.round(a.y)}" r="9" stroke="white" stroke-width="3" />
+      <circle cx="${Math.round(b.x)}" cy="${Math.round(b.y)}" r="8" fill="white" stroke="black" stroke-width="5" />
+      <g transform="translate(${Math.round(p.x)},${Math.round(p.y)}) rotate(${heading})" stroke="white" stroke-width="2.4" paint-order="stroke">${planeArcPath(3.2)}</g>
+      ${airportLabel(opts.from, a, b, progressPct === 0)}
+      ${airportLabel(opts.to, b, a, progressPct === 100)}
+      ${opts.pctLabel ? label(opts.pctLabel, p.x, p.y - 44, 'middle') : ''}
+    </svg>`
+}

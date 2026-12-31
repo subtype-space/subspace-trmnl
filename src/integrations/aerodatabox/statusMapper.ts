@@ -334,6 +334,11 @@ export function buildFlightDisplayData(
     }
   }
 
+  const from = flight.departure.airport.location
+  const to = flight.arrival.airport.location
+  const plane = loc && !estimatedProgress ? { lat: loc.lat, lon: loc.lon } : undefined
+  const route = from && to && !suspended ? { from, to, plane } : undefined
+
   const approaching =
     flight.status === 'Approaching' ||
     status === 'Descending' ||
@@ -376,6 +381,7 @@ export function buildFlightDisplayData(
     // Null unless the flight is in the air or landed, which hides the arrival countdown.
     minsRemaining: isActive || landed ? minsRemaining : null,
     estimatedProgress,
+    route,
     progressPct,
     lastUpdated,
   }
