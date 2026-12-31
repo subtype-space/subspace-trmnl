@@ -74,6 +74,8 @@
     const extra = nearby.checked ? 1 : 0
     count.textContent = entries.length + extra + ' / ' + (limit + extra)
     location.required = nearby.checked
+    // Do not let an empty form save: the plugin would have nothing to show
+    entry.required = !entries.length && !nearby.checked
 
     const selected = pinned.value
     pinned.replaceChildren(...entries.map((key) => new Option(idOf(key), key, false, key === selected)))

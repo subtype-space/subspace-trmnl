@@ -52,7 +52,7 @@ function renderSettingsPage(opts: {
     ? ''
     : configured
       ? `<p class="success">Settings saved.</p>`
-      : `<p class="error">No flights added yet. Enter a flight or tail number above, then save.</p>`
+      : `<p class="error">No flights added yet.</p>`
   const body = `
     <style>
       label.field-label { display:block; }
@@ -81,7 +81,7 @@ function renderSettingsPage(opts: {
       .choices { display:flex; gap:12px; }
       .choices label { flex:1; }
     </style>
-    <script defer src="/public/flight-settings.js?v=5"></script>
+    <script defer src="/public/flight-settings.js?v=6"></script>
     <form method="POST" action="/v1/trmnl/flights/manage">
       <input type="hidden" name="uuid" value="${safeUuid}"/>
       <input type="hidden" name="jwt" value="${safeJwt}"/>
@@ -93,7 +93,7 @@ function renderSettingsPage(opts: {
           type="text"
           id="entry" name="entry"
           value="${escapeHtml(opts.entry ?? '')}"
-          placeholder="UA804, DAL123, N12345"
+          placeholder="Example: UA804 or N12345"
           autocomplete="off"
           autocorrect="off"
           autocapitalize="characters"
