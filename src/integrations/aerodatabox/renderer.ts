@@ -310,7 +310,7 @@ function hasRoute(f: FlightDisplayData): boolean {
 }
 
 function globeHtml(f: FlightDisplayData): string | null {
-  if (!f.route || f.progressPct == null || f.suspended) return null
+  if (!f.route || f.progressPct == null) return null
   const svg = buildGlobeSvg(f.route, {
     from: escapeHtml(f.depAirport),
     to: escapeHtml(f.arrAirport),

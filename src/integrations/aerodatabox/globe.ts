@@ -122,7 +122,7 @@ function fitCamera(route: Vec[]): Camera | null {
   for (const roll of ROLLS) {
     for (let height = lowest; height < 20; height *= 1.08) {
       const camera = [150, 120, 90, 60]
-        .flatMap((midY) => [0.25, 0.35, 0.45, 0.55, 0.65].map((share) => makeCamera(mid, height, share, midY, roll)))
+        .flatMap((midY) => [0.25, 0.35, 0.45, 0.55].map((share) => makeCamera(mid, height, share, midY, roll)))
         .find((c) => c.globeRadius >= 240 && samples.every((v) => c.visible(v) > 0.01 && inBand(c.project(v))))
       if (!camera) continue
       closest ??= camera

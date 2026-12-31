@@ -162,7 +162,6 @@ describe('renderMarkup', () => {
         expect(out).toContain('class="arc-svg"')
         expect(out).not.toContain('class="globe-svg"')
       }
-      expect(render({ suspended: true })).not.toContain('class="globe-svg"')
     })
 
     it('moves the plane to its reported position', () => {
