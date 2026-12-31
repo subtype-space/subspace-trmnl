@@ -5,7 +5,17 @@
   const pills = document.querySelector('#pills')
   const error = document.querySelector('#entry-error')
   const locationError = document.querySelector('#location-error')
+  const save = document.querySelector('.submit-btn')
+  const saveError = document.querySelector('#save-error')
   const limit = Number(count.dataset.limit)
+
+  function setSave(text, message = '') {
+    save.textContent = text
+    save.disabled = text === 'Saving...'
+    saveError.textContent = message
+    saveError.hidden = !message
+  }
+  const edited = () => setSave('Save settings')
   const keysOf = (input, type) =>
     input.value
       .split(',')
@@ -74,8 +84,6 @@
     const extra = nearby.checked ? 1 : 0
     count.textContent = entries.length + extra + ' / ' + (limit + extra)
     location.required = nearby.checked
-    // Do not let an empty form save: the plugin would have nothing to show
-    entry.required = !entries.length && !nearby.checked
 
     const selected = pinned.value
     pinned.replaceChildren(...entries.map((key) => new Option(idOf(key), key, false, key === selected)))
@@ -89,6 +97,7 @@
         id,
         button('×', 'Remove ' + id, () => {
           remove()
+          edited()
           showErrors()
           redraw()
           entry.focus()
@@ -115,10 +124,33 @@
     if (entry.value.includes(',')) commit()
   })
   entry.addEventListener('change', commit)
-  form.addEventListener('submit', (e) => {
-    if (commit()) return
+  form.addEventListener('input', edited)
+  form.addEventListener('submit', async (e) => {
     e.preventDefault()
-    entry.focus()
+    if (!commit()) {
+      setSave('Save settings', error.textContent)
+      error.hidden = true
+      return
+    }
+    // The plugin would have nothing to show
+    if (!entries.length && !nearby.checked) return setSave('Save settings', 'No flights added yet.')
+
+    setSave('Saving...')
+    let message = 'Not saved. Try again.'
+    try {
+      const body = new URLSearchParams(new FormData(form))
+      const res = await fetch(form.action, { method: 'POST', body, redirect: 'manual' })
+      // The server redirects only after it saves. An edit during the save puts the button back to "Save settings".
+      if (res.type === 'opaqueredirect') return save.disabled && setSave('Saved')
+      if (res.status === 401) message = 'Session expired. Reopen settings from TRMNL.'
+      if (res.status === 400) {
+        const page = new DOMParser().parseFromString(await res.text(), 'text/html')
+        message = page.querySelector('#save-error')?.textContent || message
+      }
+    } catch {
+      // Offline or the server is down
+    }
+    setSave('Save settings', message)
   })
   document.querySelector('#locate').addEventListener('click', () => {
     const show = (message) => {
@@ -128,6 +160,7 @@
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         location.value = coords.latitude.toFixed(2) + ', ' + coords.longitude.toFixed(2)
+        edited()
         show('')
       },
       () => show('Location unavailable. Enter it above.')
