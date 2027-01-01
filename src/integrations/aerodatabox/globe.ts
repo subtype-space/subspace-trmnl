@@ -1,4 +1,5 @@
 import type { FlightDisplayData, NearbyPlane } from '../../types/aerodatabox/types.js'
+import type { MarkupVariant } from '../../types/trmnl/types.js'
 import { LAND } from './land.js'
 import { planeArcPath } from './formatters.js'
 
@@ -7,13 +8,20 @@ type Pt = { x: number; y: number }
 type GlobeRoute = NonNullable<FlightDisplayData['route']>
 
 const RAD = Math.PI / 180
-const W = 1020
-const H = 250 // the route fits in this band, the land continues below it
 const BLEED = 540
 const HORIZON_Y = 4
 const MIN_ROUTE = 150 / 6371
 const LOW_ORBIT = 0.2
 const LOWEST = 0.035
+
+// The route fits in the width and height, and the land continues below it. `margin` keeps space for the labels.
+type Frame = { width: number; height: number; margin: number; minRadius: number }
+const FRAMES: Record<MarkupVariant, Frame> = {
+  full: { width: 1020, height: 250, margin: 170, minRadius: 240 },
+  half_vertical: { width: 510, height: 250, margin: 95, minRadius: 150 },
+  half_horizontal: { width: 510, height: 205, margin: 95, minRadius: 150 },
+  quadrant: { width: 250, height: 270, margin: 95, minRadius: 150 },
+}
 
 const toVec = (lat: number, lon: number): Vec => [
   Math.cos(lat * RAD) * Math.cos(lon * RAD),
@@ -52,6 +60,7 @@ const LAND_RINGS: Vec[][] = LAND.split(';').map((line) => {
 const COAST_SAMPLE = LAND_RINGS.flatMap((ring) => ring.filter((_, i) => i % 6 === 0))
 
 type Camera = {
+  frame: Frame
   globeRadius: number // in the image
   project: (v: Vec) => Pt
   visible: (v: Vec) => number // positive on the near side of the horizon
@@ -61,7 +70,7 @@ type Camera = {
 
 // Looks across the globe at `mid` from `height` (in earth radii), with the horizon fixed at the top of the image.
 // `share` is how far the camera stands back, as a part of the distance to its horizon. `roll` turns it from north-up.
-function makeCamera(mid: Vec, height: number, share: number, midY: number, roll: number): Camera {
+function makeCamera(frame: Frame, mid: Vec, height: number, share: number, midY: number, roll: number): Camera {
   const distance = 1 + height
   const horizon = Math.acos(1 / distance)
   const back = share * horizon
@@ -85,11 +94,12 @@ function makeCamera(mid: Vec, height: number, share: number, midY: number, roll:
   const fromCamera = (v: Vec) => combine(v, 1, nadir, -distance)
 
   return {
+    frame,
     globeRadius: (focal * (lens(edgeAngle) - lens(-edgeAngle))) / 2,
     project: (v) => {
       const d = fromCamera(v)
       const scale = (2 * focal) / (Math.hypot(...d) + dot(d, forward))
-      return { x: W / 2 + dot(d, right) * scale, y: centerY - dot(d, imageUp) * scale }
+      return { x: frame.width / 2 + dot(d, right) * scale, y: centerY - dot(d, imageUp) * scale }
     },
     visible: (v) => dot(v, nadir) - 1 / distance,
     horizonAt: (angle) => combine(nadir, 1 / distance, combine(right, Math.cos(angle), up, Math.sin(angle)), Math.sin(horizon)),
@@ -99,20 +109,22 @@ function makeCamera(mid: Vec, height: number, share: number, midY: number, roll:
 
 const ROLLS = [0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75, 90]
 
-const inBand = (p: Pt) => p.x >= 170 && p.x <= W - 170 && p.y >= 40 && p.y <= H - 35
+const inBand = (p: Pt, { width, height, margin }: Frame) =>
+  p.x >= margin && p.x <= width - margin && p.y >= 40 && p.y <= height - 35
 
 function showsCoast(camera: Camera): boolean {
+  const { width, height, margin } = camera.frame
   let count = 0
   for (const v of COAST_SAMPLE) {
     if (camera.visible(v) <= 0) continue
     const p = camera.project(v)
-    if (p.x > 150 && p.x < W - 150 && p.y > 60 && p.y < H && ++count >= 12) return true
+    if (p.x > margin - 20 && p.x < width - margin + 20 && p.y > 60 && p.y < height && ++count >= 12) return true
   }
   return false
 }
 
 // The lowest camera that shows the whole route. It goes higher when there is no coastline near the route.
-function fitCamera(route: Vec[]): Camera | null {
+function fitCamera(route: Vec[], frame: Frame): Camera | null {
   const mid = route[20]
   const ends = [route[0], route[40]]
   const samples = route.filter((_, i) => i % 5 === 0)
@@ -122,8 +134,10 @@ function fitCamera(route: Vec[]): Camera | null {
   for (const roll of ROLLS) {
     for (let height = lowest; height < 20; height *= 1.08) {
       const camera = [150, 120, 90, 60]
-        .flatMap((midY) => [0.25, 0.35, 0.45, 0.55].map((share) => makeCamera(mid, height, share, midY, roll)))
-        .find((c) => c.globeRadius >= 240 && samples.every((v) => c.visible(v) > 0.01 && inBand(c.project(v))))
+        .flatMap((midY) => [0.25, 0.35, 0.45, 0.55].map((share) => makeCamera(frame, mid, height, share, midY, roll)))
+        .find(
+          (c) => c.globeRadius >= frame.minRadius && samples.every((v) => c.visible(v) > 0.01 && inBand(c.project(v), frame))
+        )
       if (!camera) continue
       closest ??= camera
       const [a, b] = ends.map(camera.project)
@@ -139,16 +153,16 @@ const toLine = (points: Pt[]) => points.map((p, i) => `${i ? 'L' : 'M'}${p.x.toF
 
 const clamp = (v: number, max: number) => Math.round(Math.max(-200, Math.min(max + 200, v)))
 
-function toShape(points: Pt[]): string {
+function toShape(points: Pt[], width: number): string {
   const kept: Pt[] = []
   for (const point of points) {
-    const p = { x: clamp(point.x, W), y: clamp(point.y, BLEED) }
+    const p = { x: clamp(point.x, width), y: clamp(point.y, BLEED) }
     const last = kept[kept.length - 1]
     if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 3) kept.push(p)
   }
   const xs = kept.map((p) => p.x)
   const ys = kept.map((p) => p.y)
-  const onScreen = Math.max(...xs) > 0 && Math.min(...xs) < W && Math.max(...ys) > 0 && Math.min(...ys) < BLEED
+  const onScreen = Math.max(...xs) > 0 && Math.min(...xs) < width && Math.max(...ys) > 0 && Math.min(...ys) < BLEED
   if (kept.length < 4 || !onScreen) return ''
   const steps = kept.slice(1).map((p, i) => `${p.x - kept[i].x},${p.y - kept[i].y}`)
   return `M${kept[0].x},${kept[0].y}l${steps.join(' ')}Z`
@@ -210,21 +224,26 @@ function landPath(camera: Camera): string {
     shapes.push(shape)
   }
 
-  return shapes.map((shape) => toShape(shape.map(camera.project))).join('')
+  return shapes.map((shape) => toShape(shape.map(camera.project), camera.frame.width)).join('')
 }
 
-function horizonPath({ horizonAt, project }: Camera): string {
+function horizonPath({ horizonAt, project, frame }: Camera): string {
   const points = Array.from({ length: 361 }, (_, i) => horizonAt((270 - i) * RAD)).map(project)
-  return toLine(points.filter((p) => p.x > -200 && p.x < W + 200 && p.y < BLEED + 200))
+  return toLine(points.filter((p) => p.x > -200 && p.x < frame.width + 200 && p.y < BLEED + 200))
 }
 
 function label(text: string, x: number, y: number, anchor: 'start' | 'middle' | 'end'): string {
   return `<text x="${Math.round(x)}" y="${Math.round(y)}" text-anchor="${anchor}" font-size="30" font-weight="800" stroke="white" stroke-width="7" stroke-linejoin="round" paint-order="stroke">${text}</text>`
 }
 
-const globeBase = (camera: Camera) => `
+const globeSvg = (
+  camera: Camera,
+  content: string
+) => `<svg class="globe-svg" viewBox="0 0 ${camera.frame.width} ${camera.frame.height}" xmlns="http://www.w3.org/2000/svg">
       <path d="${landPath(camera)}" fill="#c4c4c4" stroke="#777" stroke-width="1.5" stroke-linejoin="round" fill-rule="evenodd" />
-      <path d="${horizonPath(camera)}" fill="none" stroke="black" stroke-width="4" />`
+      <path d="${horizonPath(camera)}" fill="none" stroke="black" stroke-width="4" />
+      ${content}
+    </svg>`
 
 const planeMark = (p: Pt, angle: number) =>
   `<g transform="translate(${Math.round(p.x)},${Math.round(p.y)}) rotate(${(angle / RAD).toFixed(0)})" stroke="white" stroke-width="2.4" paint-order="stroke">${planeArcPath(3.2)}</g>`
@@ -232,7 +251,8 @@ const planeMark = (p: Pt, angle: number) =>
 // Null when the route is too short to read or does not fit. `from` and `to` must already be escaped.
 export function buildGlobeSvg(
   route: GlobeRoute,
-  opts: { from: string; to: string; progressPct: number; pctLabel?: string }
+  opts: { from: string; to: string; progressPct: number; pctLabel?: string },
+  variant: MarkupVariant = 'full'
 ): string | null {
   const from = toVec(route.from.lat, route.from.lon)
   const to = toVec(route.to.lat, route.to.lon)
@@ -243,7 +263,7 @@ export function buildGlobeSvg(
   const plane = route.plane ? toVec(route.plane.lat, route.plane.lon) : slerp(from, to, progressPct / 100)
   const flown = greatCircle(from, plane)
   const remaining = greatCircle(plane, to)
-  const camera = fitCamera([...greatCircle(from, to), ...(route.plane ? [...flown, ...remaining] : [])])
+  const camera = fitCamera([...greatCircle(from, to), ...(route.plane ? [...flown, ...remaining] : [])], FRAMES[variant])
   if (!camera) return null
 
   const { project } = camera
@@ -266,8 +286,9 @@ export function buildGlobeSvg(
     return at.x < other.x ? label(text, at.x - 18, at.y + 10, 'end') : label(text, at.x + 18, at.y + 10, 'start')
   }
 
-  return `<svg class="globe-svg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${globeBase(camera)}
-      <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+  return globeSvg(
+    camera,
+    `<g fill="none" stroke-linecap="round" stroke-linejoin="round">
         <path d="${flownPath}${remainingPath}" stroke="white" stroke-width="13" />
         <path d="${remainingPath}" stroke="black" stroke-width="5" stroke-dasharray="1 12" />
         <path d="${flownPath}" stroke="black" stroke-width="6" />
@@ -277,13 +298,13 @@ export function buildGlobeSvg(
       ${planeMark(p, angle)}
       ${airportLabel(opts.from, a, b, progressPct === 0)}
       ${airportLabel(opts.to, b, a, progressPct === 100)}
-      ${opts.pctLabel ? label(opts.pctLabel, p.x + pctX * 38, p.y + 10 + pctY * 54, pctAnchor) : ''}
-    </svg>`
+      ${opts.pctLabel ? label(opts.pctLabel, p.x + pctX * 38, p.y + 10 + pctY * 54, pctAnchor) : ''}`
+  )
 }
 
 // The direction to the plane is exact. The distance is not to scale, because the plane would cover the home marker.
-export function buildNearbySvg({ home, distanceKm, bearing, track = 0 }: NearbyPlane): string {
-  const camera = makeCamera(toVec(home.lat, home.lon), LOWEST, 0.25, 110, 0)
+export function buildNearbySvg({ home, distanceKm, bearing, track = 0 }: NearbyPlane, variant: MarkupVariant = 'full'): string {
+  const camera = makeCamera(FRAMES[variant], toVec(home.lat, home.lon), LOWEST, 0.25, 110, 0)
   const you = camera.project(toVec(home.lat, home.lon))
   const screenAngle = (compass: number) => {
     const north = 0.02 * Math.cos(compass * RAD)
@@ -292,13 +313,15 @@ export function buildNearbySvg({ home, distanceKm, bearing, track = 0 }: NearbyP
     return Math.atan2(p.y - you.y, p.x - you.x)
   }
   const angle = screenAngle(bearing)
-  const gap = 50 + distanceKm * (0.5 + 0.8 * Math.abs(Math.cos(angle))) // less room above and below
+  const sideways = variant === 'quadrant' ? 0.2 : 0.8 // less room above and below, and in the quadrant
+  const gap = 50 + distanceKm * (0.5 + sideways * Math.abs(Math.cos(angle)))
   const plane = { x: you.x + Math.cos(angle) * gap, y: you.y + Math.sin(angle) * gap }
   const side = plane.x < you.x ? 1 : -1
 
-  return `<svg class="globe-svg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${globeBase(camera)}
-      <circle cx="${Math.round(you.x)}" cy="${Math.round(you.y)}" r="8" fill="white" stroke="black" stroke-width="5" />
+  return globeSvg(
+    camera,
+    `<circle cx="${Math.round(you.x)}" cy="${Math.round(you.y)}" r="8" fill="white" stroke="black" stroke-width="5" />
       ${label('You', you.x + side * 18, you.y + 10, side > 0 ? 'start' : 'end')}
-      ${planeMark(plane, screenAngle(track))}
-    </svg>`
+      ${planeMark(plane, screenAngle(track))}`
+  )
 }

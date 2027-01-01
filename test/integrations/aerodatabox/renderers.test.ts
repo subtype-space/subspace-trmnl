@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { buildGlobeSvg, buildNearbySvg } from '../../../src/integrations/aerodatabox/globe.js'
 import { renderMarkup } from '../../../src/integrations/aerodatabox/renderer.js'
 import type { FlightDisplayData } from '../../../src/types/aerodatabox/types.js'
+import type { MarkupVariant } from '../../../src/types/trmnl/types.js'
 
 // A live, on-schedule in-flight sample; spread + override per test.
 const sampleFlight: FlightDisplayData = {
@@ -139,17 +140,30 @@ describe('renderMarkup', () => {
     const SFO = { lat: 37.62, lon: -122.38 }
     const JFK = { lat: 40.64, lon: -73.78 }
     const SIN = { lat: 1.36, lon: 103.99 }
-    const render = (over: object, variant: 'full' | 'half_horizontal' = 'full') =>
+    const render = (over: object, variant: MarkupVariant = 'full') =>
       renderMarkup({ ...sampleFlight, route: { from: BOS, to: SFO }, ...over }, variant, 'https://example.com')
 
-    it('replaces the arc on the full layout only', () => {
+    it('replaces the arc on the full layout', () => {
       const out = render({})
       expect(out).toContain('class="globe-svg"')
       expect(out).toContain('>62%</text>')
       expect(out).not.toContain('class="arc-svg"')
       expect(out).not.toMatch(/NaN|Infinity/)
       expect(render({ route: { from: JFK, to: SIN } })).toContain('class="globe-svg"')
-      expect(render({}, 'half_horizontal')).not.toContain('class="globe-svg"')
+    })
+
+    it.each(['half_vertical', 'half_horizontal'] as const)('also draws short and long routes on %s', (variant) => {
+      for (const to of [SFO, JFK, SIN]) {
+        const out = render({ route: { from: BOS, to } }, variant)
+        expect(out).toContain('class="globe-svg" viewBox="0 0 510 ')
+        expect(out).toContain('>ARRIVING IN<')
+        expect(out).not.toContain('class="route-line ')
+      }
+    })
+
+    it('keeps the route line on the quadrant', () => {
+      expect(render({}, 'quadrant')).toContain('class="route-line ')
+      expect(render({}, 'quadrant')).not.toContain('class="globe-svg"')
     })
 
     it('also replaces the arc on short routes', () => {
@@ -380,14 +394,24 @@ it.each([
 describe('closest plane', () => {
   const nearby = { where: '21 km W', seen: 'Seen 10:18', home: { lat: 38.95, lon: -77.46 }, distanceKm: 21, bearing: 270, track: 208 }
 
-  it('replaces the countdown with the distance on the full layout only', () => {
-    const full = renderMarkup({ ...sampleFlight, nearby }, 'full', 'https://example.com')
-    expect(full).toContain('>SPOTTED<')
-    expect(full).not.toContain('ARRIVING IN')
-    expect(full).toContain('<span class="instance">Seen 10:18</span>')
-    const half = renderMarkup({ ...sampleFlight, nearby }, 'half_horizontal', 'https://example.com')
-    expect(half).toContain('ARRIVING IN')
-    expect(half).toContain('<span class="instance">21 km W · Seen 10:18</span>')
+  it.each(['full', 'half_vertical', 'half_horizontal', 'quadrant'] as const)('shows a map and the distance on %s', (variant) => {
+    for (const over of [{}, { depAirport: '', arrAirport: '', route: undefined, progressPct: null }]) {
+      const html = renderMarkup({ ...sampleFlight, ...over, nearby }, variant, 'https://example.com')
+      expect(html).toContain('class="globe-svg"')
+      expect(html).toContain('>SPOTTED</div><div class="globe-value">21 km W<')
+      expect(html).not.toMatch(/ARRIVING IN|---|NaN/)
+      expect(html).toContain('<span class="instance">Seen 10:18</span>')
+    }
+  })
+
+  it('shows the home map with the airports when the route cannot be drawn', () => {
+    const tooShort = { from: { lat: 40.64, lon: -73.78 }, to: { lat: 40.69, lon: -74.17 } }
+    for (const over of [{ route: undefined }, { route: tooShort }, { progressPct: null }]) {
+      const html = renderMarkup({ ...sampleFlight, ...over, nearby }, 'full', 'https://example.com')
+      expect(html).toContain('>You</text>')
+      expect(html).toContain('<div class="globe-code">BOS</div>')
+      expect(html).not.toContain('class="arc-svg"')
+    }
   })
 
   it('keeps the home marker still and puts the plane in its direction, clear of the marker', () => {
@@ -407,6 +431,8 @@ describe('closest plane', () => {
         expect((y - 110) / gap).toBeCloseTo(dy, 1)
         expect(y).toBeGreaterThan(30)
         expect(y).toBeLessThan(190)
+        const mini = buildNearbySvg({ ...nearby, bearing, distanceKm }, 'quadrant').match(/translate\((\d+),/)!
+        expect(Math.abs(Number(mini[1]) - 125)).toBeLessThan(93)
       }
     }
   })
