@@ -1,4 +1,4 @@
-import type { FlightDisplayData } from '../../types/aerodatabox/types.js'
+import type { FlightDisplayData, NearbyPlane } from '../../types/aerodatabox/types.js'
 import { LAND } from './land.js'
 import { planeArcPath } from './formatters.js'
 
@@ -13,6 +13,7 @@ const BLEED = 540
 const HORIZON_Y = 4
 const MIN_ROUTE = 150 / 6371
 const LOW_ORBIT = 0.2
+const LOWEST = 0.035
 
 const toVec = (lat: number, lon: number): Vec => [
   Math.cos(lat * RAD) * Math.cos(lon * RAD),
@@ -116,7 +117,7 @@ function fitCamera(route: Vec[]): Camera | null {
   const ends = [route[0], route[40]]
   const samples = route.filter((_, i) => i % 5 === 0)
   const length = angleBetween(ends[0], ends[1])
-  const lowest = Math.max(0.035, Math.min(length * 0.9, 0.09 + length * 0.3))
+  const lowest = Math.max(LOWEST, Math.min(length * 0.9, 0.09 + length * 0.3))
   let closest: Camera | null = null
   for (const roll of ROLLS) {
     for (let height = lowest; height < 20; height *= 1.08) {
@@ -221,6 +222,13 @@ function label(text: string, x: number, y: number, anchor: 'start' | 'middle' | 
   return `<text x="${Math.round(x)}" y="${Math.round(y)}" text-anchor="${anchor}" font-size="30" font-weight="800" stroke="white" stroke-width="7" stroke-linejoin="round" paint-order="stroke">${text}</text>`
 }
 
+const globeBase = (camera: Camera) => `
+      <path d="${landPath(camera)}" fill="#c4c4c4" stroke="#777" stroke-width="1.5" stroke-linejoin="round" fill-rule="evenodd" />
+      <path d="${horizonPath(camera)}" fill="none" stroke="black" stroke-width="4" />`
+
+const planeMark = (p: Pt, angle: number) =>
+  `<g transform="translate(${Math.round(p.x)},${Math.round(p.y)}) rotate(${(angle / RAD).toFixed(0)})" stroke="white" stroke-width="2.4" paint-order="stroke">${planeArcPath(3.2)}</g>`
+
 // Null when the route is too short to read or does not fit. `from` and `to` must already be escaped.
 export function buildGlobeSvg(
   route: GlobeRoute,
@@ -258,9 +266,7 @@ export function buildGlobeSvg(
     return at.x < other.x ? label(text, at.x - 18, at.y + 10, 'end') : label(text, at.x + 18, at.y + 10, 'start')
   }
 
-  return `<svg class="globe-svg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
-      <path d="${landPath(camera)}" fill="#c4c4c4" stroke="#777" stroke-width="1.5" stroke-linejoin="round" fill-rule="evenodd" />
-      <path d="${horizonPath(camera)}" fill="none" stroke="black" stroke-width="4" />
+  return `<svg class="globe-svg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${globeBase(camera)}
       <g fill="none" stroke-linecap="round" stroke-linejoin="round">
         <path d="${flownPath}${remainingPath}" stroke="white" stroke-width="13" />
         <path d="${remainingPath}" stroke="black" stroke-width="5" stroke-dasharray="1 12" />
@@ -268,9 +274,31 @@ export function buildGlobeSvg(
       </g>
       <circle cx="${Math.round(a.x)}" cy="${Math.round(a.y)}" r="9" stroke="white" stroke-width="3" />
       <circle cx="${Math.round(b.x)}" cy="${Math.round(b.y)}" r="8" fill="white" stroke="black" stroke-width="5" />
-      <g transform="translate(${Math.round(p.x)},${Math.round(p.y)}) rotate(${(angle / RAD).toFixed(0)})" stroke="white" stroke-width="2.4" paint-order="stroke">${planeArcPath(3.2)}</g>
+      ${planeMark(p, angle)}
       ${airportLabel(opts.from, a, b, progressPct === 0)}
       ${airportLabel(opts.to, b, a, progressPct === 100)}
       ${opts.pctLabel ? label(opts.pctLabel, p.x + pctX * 38, p.y + 10 + pctY * 54, pctAnchor) : ''}
+    </svg>`
+}
+
+// The direction to the plane is exact. The distance is not to scale, because the plane would cover the home marker.
+export function buildNearbySvg({ home, distanceKm, bearing, track = 0 }: NearbyPlane): string {
+  const camera = makeCamera(toVec(home.lat, home.lon), LOWEST, 0.25, 110, 0)
+  const you = camera.project(toVec(home.lat, home.lon))
+  const screenAngle = (compass: number) => {
+    const north = 0.02 * Math.cos(compass * RAD)
+    const east = (0.02 * Math.sin(compass * RAD)) / Math.cos(home.lat * RAD)
+    const p = camera.project(toVec(home.lat + north, home.lon + east))
+    return Math.atan2(p.y - you.y, p.x - you.x)
+  }
+  const angle = screenAngle(bearing)
+  const gap = 50 + distanceKm * (0.5 + 0.8 * Math.abs(Math.cos(angle))) // less room above and below
+  const plane = { x: you.x + Math.cos(angle) * gap, y: you.y + Math.sin(angle) * gap }
+  const side = plane.x < you.x ? 1 : -1
+
+  return `<svg class="globe-svg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${globeBase(camera)}
+      <circle cx="${Math.round(you.x)}" cy="${Math.round(you.y)}" r="8" fill="white" stroke="black" stroke-width="5" />
+      ${label('You', you.x + side * 18, you.y + 10, side > 0 ? 'start' : 'end')}
+      ${planeMark(plane, screenAngle(track))}
     </svg>`
 }

@@ -4,7 +4,7 @@ import type { FlightDisplayData, FlightPreferences } from '../../../types/aeroda
 import { logger } from '../../../utils/logger.js'
 import { getFlightSettingsByUuid, nearbyLookupsToday, recordFlightUsage } from '../../../utils/dbConnector.js'
 import { parseTrmnlMeta } from '../../../utils/trmnlMeta.js'
-import { AdsbClient, isTailCallsign, nearbyLabel, withPlane } from '../../../integrations/adsblol/adsbClient.js'
+import { AdsbClient, isTailCallsign, nearbyPlane, withPlane } from '../../../integrations/adsblol/adsbClient.js'
 import { AeroClient, RestrictedError } from '../../../integrations/aerodatabox/aeroClient.js'
 import { buildFlightDisplayData } from '../../../integrations/aerodatabox/statusMapper.js'
 import { renderMarkup } from '../../../integrations/aerodatabox/renderer.js'
@@ -81,7 +81,7 @@ async function nearbyFlight(
     // Below 10,000 ft the mapper needs a route to tell climbing from descending
     if (!flight && data.status === 'Climbing') data.status = 'In Flight'
     // Altitude and speed matter more than a gate for a plane overhead
-    return { ...data, airportInfo: [], byTail: isTail, nearby: nearbyLabel(plane, prefs, timeZone) }
+    return { ...data, airportInfo: [], byTail: isTail, nearby: nearbyPlane(plane, { lat, lon }, prefs, timeZone) }
   }
   if (refused) throw refused
   return null

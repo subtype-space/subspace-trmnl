@@ -147,7 +147,7 @@ export const scenarios: Scenario[] = [
       minsRemaining: 427,
     },
   },
-  { title: 'Closest flight', flight: { ...baseFlight, nearby: '3 mi NW · Seen 16:32' } },
+  { title: 'Closest flight', flight: { ...baseFlight, nearby: { where: '3 mi NW', seen: 'Seen 16:32', home: { lat: 40.2, lon: -96 }, distanceKm: 5, bearing: 315, track: 251 } } },
   {
     title: 'Closest flight, no route found',
     flight: {
@@ -165,7 +165,8 @@ export const scenarios: Scenario[] = [
       minsRemaining: null,
       progressPct: null,
       byTail: true,
-      nearby: '<1 mi S · Seen 4:32 PM',
+      heading: '208°',
+      nearby: { where: '13 mi W', seen: 'Seen 4:32 PM', home: { lat: 38.95, lon: -77.46 }, distanceKm: 21, bearing: 270, track: 208 },
     },
   },
 ]
