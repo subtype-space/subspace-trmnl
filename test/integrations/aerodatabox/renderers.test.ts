@@ -379,6 +379,32 @@ it('the globe view does not move with the reported plane position', () => {
   expect(airports({ lat: 48.2, lon: -73.3 })).toEqual(airports())
 })
 
+it('keeps the plane pointing forward just after it passes the destination', () => {
+  const route = { from: { lat: 38.85, lon: -77.04 }, to: { lat: 41.98, lon: -87.9 }, plane: { lat: 42.2, lon: -88.6 } }
+  const svg = buildGlobeSvg(route, { from: 'DCA', to: 'ORD', progressPct: 94 })
+  const tilt = Number(svg?.match(/rotate\((-?\d+)\)" stroke="white"/)?.[1])
+  expect(Math.cos((tilt * Math.PI) / 180)).toBeLessThan(-0.9)
+})
+
+it('draws a smooth route through an off-route plane, with the plane along it', () => {
+  const from = { lat: 35.55, lon: 139.78 }
+  const to = { lat: 38.94, lon: -77.46 }
+  for (const [plane, progressPct] of [
+    [{ lat: 46, lon: -122 }, 68],
+    [{ lat: 42, lon: 170 }, 24],
+  ] as const) {
+    const svg = buildGlobeSvg({ from, to, plane }, { from: 'HND', to: 'IAD', progressPct }) ?? ''
+    const line = (stroke: string) =>
+      [...(svg.match(new RegExp(`d="([^"]+)" ${stroke}`))?.[1] ?? '').matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => [+m[1], +m[2]])
+    const direction = ([a, b]: number[][]) => (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI
+    const flown = direction(line('stroke="black" stroke-width="6"').slice(-2))
+    const remaining = direction(line('stroke="black" stroke-width="5" stroke-dasharray').slice(0, 2))
+    const tilt = Number(svg.match(/rotate\((-?\d+)\)" stroke="white"/)?.[1])
+    expect(Math.abs(flown - remaining)).toBeLessThan(8)
+    expect(Math.abs(tilt - (flown + remaining) / 2)).toBeLessThan(4)
+  }
+})
+
 it.each([
   ['short', { lat: 39.18, lon: -76.67 }, { lat: 34.9, lon: -82.22 }],
   ['long', { lat: 42.36, lon: -71.01 }, { lat: 37.62, lon: -122.38 }],

@@ -55,8 +55,9 @@ describe('calcProgress', () => {
     expect(calcProgress(0, 5, 0, 0, 0, 10)).toBe(50)
   })
 
-  it('cap progress to 100', () => {
-    expect(calcProgress(0, 20, 0, 0, 0, 10)).toBe(100)
+  it('counts the distance that remains when the plane is off the direct route', () => {
+    // HND to IAD on a southern track: 7,814 km flown, 3,686 km left
+    expect(calcProgress(46, -122, 35.55, 139.78, 38.94, -77.46)).toBe(68)
   })
 
   it('returns null when the airports are effectively co-located', () => {
