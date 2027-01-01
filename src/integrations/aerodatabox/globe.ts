@@ -12,7 +12,6 @@ const H = 250 // the route fits in this band, the land continues below it
 const BLEED = 540
 const HORIZON_Y = 4
 const MIN_ROUTE = 150 / 6371
-const MIN_DEPTH = 0.01
 const LOW_ORBIT = 0.2
 
 const toVec = (lat: number, lon: number): Vec => [
@@ -54,7 +53,6 @@ const COAST_SAMPLE = LAND_RINGS.flatMap((ring) => ring.filter((_, i) => i % 6 ==
 type Camera = {
   globeRadius: number // in the image
   project: (v: Vec) => Pt
-  depth: (v: Vec) => number // distance in front of the camera
   visible: (v: Vec) => number // positive on the near side of the horizon
   horizonAt: (angle: number) => Vec
   horizonAngle: (v: Vec) => number
@@ -73,24 +71,25 @@ function makeCamera(mid: Vec, height: number, share: number, midY: number, roll:
   const up = combine(midUp, Math.cos(back), mid, Math.sin(back))
   const right = cross(up, nadir)
 
-  // Angles from the center of the globe. High cameras point at the center, because other angles draw an oval globe.
+  // Angles from the center of the globe. The lens is stereographic, because a flat lens bends the horizon out of round.
   const midAngle = Math.atan2(Math.sin(back), distance - Math.cos(back))
   const edgeAngle = Math.PI / 2 - horizon
-  const aim = height < LOW_ORBIT ? midAngle : 0
+  // Low cameras aim above the horizon, which makes its curve flatter.
+  const aim = height < LOW_ORBIT ? edgeAngle + 0.75 * (edgeAngle - midAngle) : 0
   const forward = combine(up, Math.sin(aim), nadir, -Math.cos(aim))
   const imageUp = combine(up, Math.cos(aim), nadir, Math.sin(aim))
-  const focal = (midY - HORIZON_Y) / (Math.tan(edgeAngle - aim) - Math.tan(midAngle - aim))
-  const centerY = HORIZON_Y + focal * Math.tan(edgeAngle - aim)
+  const lens = (angle: number) => 2 * Math.tan((angle - aim) / 2)
+  const focal = (midY - HORIZON_Y) / (lens(edgeAngle) - lens(midAngle))
+  const centerY = HORIZON_Y + focal * lens(edgeAngle)
   const fromCamera = (v: Vec) => combine(v, 1, nadir, -distance)
 
   return {
-    globeRadius: focal * Math.tan(edgeAngle),
+    globeRadius: (focal * (lens(edgeAngle) - lens(-edgeAngle))) / 2,
     project: (v) => {
       const d = fromCamera(v)
-      const scale = focal / dot(d, forward)
+      const scale = (2 * focal) / (Math.hypot(...d) + dot(d, forward))
       return { x: W / 2 + dot(d, right) * scale, y: centerY - dot(d, imageUp) * scale }
     },
-    depth: (v) => dot(fromCamera(v), forward),
     visible: (v) => dot(v, nadir) - 1 / distance,
     horizonAt: (angle) => combine(nadir, 1 / distance, combine(right, Math.cos(angle), up, Math.sin(angle)), Math.sin(horizon)),
     horizonAngle: (v) => Math.atan2(dot(v, up), dot(v, right)),
@@ -104,7 +103,7 @@ const inBand = (p: Pt) => p.x >= 170 && p.x <= W - 170 && p.y >= 40 && p.y <= H 
 function showsCoast(camera: Camera): boolean {
   let count = 0
   for (const v of COAST_SAMPLE) {
-    if (camera.visible(v) <= 0 || camera.depth(v) < MIN_DEPTH) continue
+    if (camera.visible(v) <= 0) continue
     const p = camera.project(v)
     if (p.x > 150 && p.x < W - 150 && p.y > 60 && p.y < H && ++count >= 12) return true
   }
@@ -152,17 +151,6 @@ function toShape(points: Pt[]): string {
   if (kept.length < 4 || !onScreen) return ''
   const steps = kept.slice(1).map((p, i) => `${p.x - kept[i].x},${p.y - kept[i].y}`)
   return `M${kept[0].x},${kept[0].y}l${steps.join(' ')}Z`
-}
-
-function clipBehindCamera(shape: Vec[], { depth }: Camera): Vec[] {
-  return shape.flatMap((a, i) => {
-    const b = shape[(i + 1) % shape.length]
-    const da = depth(a) - MIN_DEPTH
-    const db = depth(b) - MIN_DEPTH
-    const kept = da > 0 ? [a] : []
-    if (da > 0 !== db > 0) kept.push(combine(a, db / (db - da), b, -da / (db - da)))
-    return kept
-  })
 }
 
 type Run = { points: Vec[]; start: number; end: number; used?: boolean }
@@ -221,13 +209,11 @@ function landPath(camera: Camera): string {
     shapes.push(shape)
   }
 
-  return shapes.map((shape) => toShape(clipBehindCamera(shape, camera).map(camera.project))).join('')
+  return shapes.map((shape) => toShape(shape.map(camera.project))).join('')
 }
 
-function horizonPath({ horizonAt, depth, project }: Camera): string {
-  const points = Array.from({ length: 361 }, (_, i) => horizonAt((270 - i) * RAD))
-    .filter((v) => depth(v) > MIN_DEPTH)
-    .map(project)
+function horizonPath({ horizonAt, project }: Camera): string {
+  const points = Array.from({ length: 361 }, (_, i) => horizonAt((270 - i) * RAD)).map(project)
   return toLine(points.filter((p) => p.x > -200 && p.x < W + 200 && p.y < BLEED + 200))
 }
 

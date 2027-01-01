@@ -364,3 +364,15 @@ it('the globe view does not move with the reported plane position', () => {
   expect(airports()).toHaveLength(2)
   expect(airports({ lat: 48.2, lon: -73.3 })).toEqual(airports())
 })
+
+it.each([
+  ['short', { lat: 39.18, lon: -76.67 }, { lat: 34.9, lon: -82.22 }],
+  ['long', { lat: 42.36, lon: -71.01 }, { lat: 37.62, lon: -122.38 }],
+])('draws the horizon as a true circle on a %s route', (_, from, to) => {
+  const svg = buildGlobeSvg({ from, to }, { from: 'A', to: 'B', progressPct: 50 })
+  const d = svg?.match(/d="([^"]+)" fill="none" stroke="black" stroke-width="4"/)?.[1] ?? ''
+  const points = [...d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => [Number(m[1]) - 510, Number(m[2]) - 4])
+  const radius = (points[0][0] ** 2 + points[0][1] ** 2) / (2 * points[0][1])
+  expect(points.length).toBeGreaterThan(20)
+  for (const [x, y] of points) expect(Math.abs(Math.hypot(x, y - radius) - radius)).toBeLessThan(0.5)
+})
