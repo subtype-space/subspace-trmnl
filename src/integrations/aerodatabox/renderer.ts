@@ -1,7 +1,7 @@
-import type { FlightDisplayData } from '../../types/aerodatabox/types.js'
+import type { FlightDisplayData, NearbyPlane } from '../../types/aerodatabox/types.js'
 import type { MarkupVariant } from '../../types/trmnl/types.js'
 import escapeHtml from 'escape-html'
-import { buildGlobeSvg } from './globe.js'
+import { buildGlobeSvg, buildNearbySvg } from './globe.js'
 import { buildArcSvg, formatDuration, planeSvg, AIRLINE_NAMES } from './formatters.js'
 
 // Airline logo banners are static and long-cached (see server.ts maxAge). The caller
@@ -82,6 +82,11 @@ function progressItem(f: FlightDisplayData): { label: string; value: string; pas
   return { label: preDeparture ? 'DEPARTS IN' : 'ARRIVING IN', value: escapeHtml(formatDuration(mins)) }
 }
 
+// The full layout shows where the closest plane is instead of the countdown.
+function fullPrimaryItem(f: FlightDisplayData): ReturnType<typeof progressItem> {
+  return f.nearby ? { label: 'SPOTTED', value: escapeHtml(f.nearby.where) } : progressItem(f)
+}
+
 // Live telemetry is secondary: only worth showing while airborne. On the ground (or landed)
 // altitude/speed/heading are noise, and any unknown ('--') reading is dropped rather than shown.
 function telemetryParts(f: FlightDisplayData, includeHeading: boolean): string[] {
@@ -155,6 +160,9 @@ export function renderMarkup(
 
   const freshness = flight.stale ? 'Last known data' : 'Updated'
   const lastUpdated = flight.lastUpdated === '--' ? (flight.stale ? freshness : '') : freshness + ' ' + flight.lastUpdated
+  const { nearby } = flight
+  // The full layout has the distance on the card
+  const seen = nearby && [variant === 'full' ? '' : nearby.where, nearby.seen].filter(Boolean).join(' · ')
   const flightCards = renderFlightCard(flight, variant, baseUrl, assetVersion)
 
   // TRMNL X helper
@@ -289,7 +297,7 @@ export function renderMarkup(
 
 <div class="title_bar">
   <span class="title">Flight Tracker</span>
-  <span class="instance">${escapeHtml(flight.nearby ?? lastUpdated)}</span>
+  <span class="instance">${escapeHtml(seen ?? lastUpdated)}</span>
 </div>
 `.trim()
 }
@@ -327,7 +335,7 @@ function globeHtml(f: FlightDisplayData): string | null {
         ${dev ? `<div class="globe-deviation"><b>${dev.delta}</b> ${dev.sched}</div>` : ''}
       </div>`
   }
-  const primary = progressItem(f)
+  const primary = fullPrimaryItem(f)
   const telemetry = telemetryParts(f, false)
   return `${svg}
     <div class="globe-card">
@@ -340,12 +348,26 @@ function globeHtml(f: FlightDisplayData): string | null {
     </div>`
 }
 
+function nearbyHtml(f: FlightDisplayData, nearby: NearbyPlane): string {
+  const end = (label: string, value: string, unit: string, arr = '') =>
+    `<div class="globe-end${arr}"><div class="globe-label">${label}</div><div class="globe-value">${escapeHtml(value)} ${unit}</div></div>`
+  return `${buildNearbySvg(nearby)}
+    <div class="globe-card">
+      ${end('ALTITUDE', f.altitudeFt, f.metric ? 'm' : 'ft')}
+      <div class="globe-center">
+        <div class="globe-label">SPOTTED</div><div class="globe-value">${escapeHtml(nearby.where)}</div>
+        ${f.heading === '--' ? '' : `<div class="globe-telemetry">Heading ${escapeHtml(f.heading)}</div>`}
+      </div>
+      ${end('SPEED', f.speedMph, f.metric ? 'km/h' : 'mph', ' globe-end--arr')}
+    </div>`
+}
+
 function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: string): string {
   const { airlineName, flightCode } = formatFlightCode(f)
 
   // One info row in every state: the countdown / landed time leads, live telemetry trails as
   // secondary text when airborne. Keeps outbound and return legs structurally identical.
-  const primary = progressItem(f)
+  const primary = fullPrimaryItem(f)
   const telemetry = telemetryParts(f, true)
   const primaryHtml = primary
     ? `<span class="info-primary${primary.past ? ' info-primary--past' : ''}"><span class="info-label">${primary.label}</span><span class="info-value">${primary.value}</span></span>`
@@ -354,7 +376,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
     ? `<span class="info-telemetry${f.airportInfo?.length ? ' airport-info' : ''}">${telemetrySpans(telemetry)}</span>`
     : ''
   const showInfo = primaryHtml !== '' || telemetryHtml !== ''
-  const globe = hasRoute(f) ? globeHtml(f) : null
+  const globe = f.nearby && !hasRoute(f) ? nearbyHtml(f, f.nearby) : globeHtml(f)
 
   const arcHtml = `
     <div class="flight-arc-wrap">
@@ -382,7 +404,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
         ${f.aircraftModel === '--' ? '' : `<span class="flight-aircraft">${escapeHtml(f.aircraftModel)}</span>`}
       </div>
     </div>
-    ${globe ?? (hasRoute(f) ? arcHtml : '')}
+    ${globe ?? arcHtml}
     ${showInfo && !globe ? `<div class="flight-info">${primaryHtml}${telemetryHtml}</div>` : ''}
   </div>`
 }

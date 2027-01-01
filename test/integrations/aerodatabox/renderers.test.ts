@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildGlobeSvg } from '../../../src/integrations/aerodatabox/globe.js'
+import { buildGlobeSvg, buildNearbySvg } from '../../../src/integrations/aerodatabox/globe.js'
 import { renderMarkup } from '../../../src/integrations/aerodatabox/renderer.js'
 import type { FlightDisplayData } from '../../../src/types/aerodatabox/types.js'
 
@@ -375,4 +375,39 @@ it.each([
   const radius = (points[0][0] ** 2 + points[0][1] ** 2) / (2 * points[0][1])
   expect(points.length).toBeGreaterThan(20)
   for (const [x, y] of points) expect(Math.abs(Math.hypot(x, y - radius) - radius)).toBeLessThan(0.5)
+})
+
+describe('closest plane', () => {
+  const nearby = { where: '21 km W', seen: 'Seen 10:18', home: { lat: 38.95, lon: -77.46 }, distanceKm: 21, bearing: 270, track: 208 }
+
+  it('replaces the countdown with the distance on the full layout only', () => {
+    const full = renderMarkup({ ...sampleFlight, nearby }, 'full', 'https://example.com')
+    expect(full).toContain('>SPOTTED<')
+    expect(full).not.toContain('ARRIVING IN')
+    expect(full).toContain('<span class="instance">Seen 10:18</span>')
+    const half = renderMarkup({ ...sampleFlight, nearby }, 'half_horizontal', 'https://example.com')
+    expect(half).toContain('ARRIVING IN')
+    expect(half).toContain('<span class="instance">21 km W · Seen 10:18</span>')
+  })
+
+  it('keeps the home marker still and puts the plane in its direction, clear of the marker', () => {
+    for (const [bearing, dx, dy] of [
+      [0, 0, -1],
+      [90, 1, 0],
+      [180, 0, 1],
+      [270, -1, 0],
+    ]) {
+      for (const distanceKm of [0, 46]) {
+        const svg = buildNearbySvg({ ...nearby, bearing, distanceKm })
+        expect(svg).toContain('<circle cx="510" cy="110"')
+        const [x, y] = svg.match(/translate\((\d+),(\d+)\)/)!.slice(1).map(Number)
+        const gap = Math.hypot(x - 510, y - 110)
+        expect(gap).toBeGreaterThanOrEqual(49)
+        expect((x - 510) / gap).toBeCloseTo(dx, 1)
+        expect((y - 110) / gap).toBeCloseTo(dy, 1)
+        expect(y).toBeGreaterThan(30)
+        expect(y).toBeLessThan(190)
+      }
+    }
+  })
 })

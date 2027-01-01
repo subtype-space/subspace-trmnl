@@ -97,6 +97,15 @@ export type CacheEntry = {
 
 export type LatLon = { lat: number; lon: number }
 
+export type NearbyPlane = {
+  where: string // "3 mi NW"
+  seen?: string // "Seen 4:32 PM"
+  home: LatLon
+  distanceKm: number
+  bearing: number // from home to the plane
+  track?: number
+}
+
 export type FlightDisplayData = {
   flightIata: string
   airlineIata: string
@@ -131,7 +140,7 @@ export type FlightDisplayData = {
   awaitingDeparture?: boolean
   trackedTail?: string
   byTail?: boolean // looked up by aircraft registration; labels the header "Aircraft" when there's no airline
-  nearby?: string // distance, direction and time seen; set in closest-flight mode
+  nearby?: NearbyPlane // set in closest-flight mode
   notFound?: boolean // AeroDataBox answered with no flight; renders a compact card instead of an empty route
 }
 

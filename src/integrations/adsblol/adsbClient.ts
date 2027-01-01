@@ -1,4 +1,4 @@
-import type { AeroFlightContract, FlightPreferences } from '../../types/aerodatabox/types.js'
+import type { AeroFlightContract, FlightPreferences, LatLon, NearbyPlane } from '../../types/aerodatabox/types.js'
 import { logger } from '../../utils/logger.js'
 
 const RADIUS_NM = 25
@@ -124,12 +124,13 @@ export function withPlane(flight: AeroFlightContract | null, plane: Plane): Aero
   }
 }
 
-// "3 mi NW · Seen 4:32 PM". Leaves out the time when TRMNL sends no usable timezone.
-export function nearbyLabel(plane: Plane, prefs: FlightPreferences, timeZone?: string): string {
+// Leaves out the time when TRMNL sends no usable timezone.
+export function nearbyPlane(plane: Plane, home: LatLon, prefs: FlightPreferences, timeZone?: string): NearbyPlane {
   const distance = plane.distanceNm * (prefs.metric ? 1.852 : 1.15078)
   const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(plane.bearing / 45) % 8]
   const where = `${distance < 1 ? '<1' : Math.round(distance)} ${prefs.metric ? 'km' : 'mi'} ${compass}`
-  if (!timeZone) return where
+  const nearby = { where, home, distanceKm: plane.distanceNm * 1.852, bearing: plane.bearing, track: plane.track }
+  if (!timeZone) return nearby
   try {
     const time = new Intl.DateTimeFormat('en-US', {
       timeZone,
@@ -137,8 +138,8 @@ export function nearbyLabel(plane: Plane, prefs: FlightPreferences, timeZone?: s
       minute: '2-digit',
       hourCycle: prefs.twelveHour ? 'h12' : 'h23',
     }).format(plane.seenAt)
-    return `${where} · Seen ${time}`
+    return { ...nearby, seen: `Seen ${time}` }
   } catch {
-    return where
+    return nearby
   }
 }

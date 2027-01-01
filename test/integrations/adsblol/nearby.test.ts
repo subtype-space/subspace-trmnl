@@ -11,7 +11,7 @@ Object.assign(process.env, {
   ADSBLOL_API_KEY: 'adsb-key',
 })
 const db = await import('../../../src/utils/dbConnector.js')
-const { AdsbClient, nearbyLabel } = await import('../../../src/integrations/adsblol/adsbClient.js')
+const { AdsbClient, nearbyPlane } = await import('../../../src/integrations/adsblol/adsbClient.js')
 const { flightManagePostController, flightManageGetController } =
   await import('../../../src/v1/controllers/flights/flightManageController.js')
 db.initTrmnlDB()
@@ -106,7 +106,7 @@ it('shows flight details with the observed position, even when the schedule lags
   flights = [{ ...flight, status: 'Expected' }]
   const html = await markup()
   expect(aeroCalls()).toEqual([expect.stringContaining('/flights/callsign/UAL12?')])
-  for (const text of ['EWR', 'DEN', 'Cruising', '35,000 ft', '6 mi NW · Seen']) expect(html).toContain(text)
+  for (const text of ['EWR', 'DEN', 'Cruising', '35,000 ft', '>SPOTTED<', '>6 mi NW<', '>Seen ']) expect(html).toContain(text)
 })
 
 it('chooses the leg this plane is flying, and allows cargo', async () => {
@@ -124,7 +124,8 @@ it('shows a card without a route when nothing matches, and never looks up a tail
   const unmatched = await markup()
   expect(unmatched).toContain('UAL12')
   expect(unmatched).toContain('35,000 ft')
-  expect(unmatched).not.toMatch(/<svg|---/)
+  expect(unmatched).toContain('>You</text>')
+  expect(unmatched).not.toMatch(/---|NaN/)
 })
 
 it('does not look up a callsign that is the tail number', async () => {
@@ -261,10 +262,15 @@ it('both quotas used up: shows a clear state, with or without saved flights', as
 })
 
 it('labels distance, direction and local time', () => {
-  const p = { distanceNm: 10, bearing: 350, seenAt: Date.parse('2026-05-01T20:32Z') } as Parameters<typeof nearbyLabel>[0]
-  expect(nearbyLabel(p, { twelveHour: true }, 'America/New_York')).toBe('12 mi N · Seen 4:32 PM')
-  expect(nearbyLabel({ ...p, distanceNm: 0.2 }, { metric: true }, 'America/New_York')).toBe('<1 km N · Seen 16:32')
-  expect(nearbyLabel(p, {}, 'Not/AZone')).toBe('12 mi N')
+  const p = { distanceNm: 10, bearing: 350, seenAt: Date.parse('2026-05-01T20:32Z') } as Parameters<typeof nearbyPlane>[0]
+  const home = { lat: 40, lon: -80 }
+  expect(nearbyPlane(p, home, { twelveHour: true }, 'America/New_York')).toMatchObject({
+    where: '12 mi N',
+    seen: 'Seen 4:32 PM',
+  })
+  const close = nearbyPlane({ ...p, distanceNm: 0.2 }, home, { metric: true }, 'America/New_York')
+  expect(close).toMatchObject({ where: '<1 km N', seen: 'Seen 16:32' })
+  expect(nearbyPlane(p, home, {}, 'Not/AZone').seen).toBeUndefined()
 })
 
 it('validates, rounds and keeps the location', async () => {
