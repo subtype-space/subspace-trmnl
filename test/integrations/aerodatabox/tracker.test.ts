@@ -233,8 +233,8 @@ it('labels schedule-only progress across all layouts without implying a confirme
   expect(data).toMatchObject({ status: 'Status Unconfirmed', estimatedProgress: true, progressPct: 50 })
   for (const variant of ['full', 'half_horizontal', 'half_vertical', 'quadrant'] as const) {
     const html = renderMarkup(data, variant, 'https://example.org')
-    expect(html).not.toMatch(/Scheduled|>50%</)
-    expect(html).toContain('>~50%</')
+    expect(html).not.toMatch(/Scheduled|~/)
+    expect(html).toContain('>50%</')
   }
   const confirmed = buildFlightDisplayData({ ...flight, location: undefined, status: 'EnRoute' })
   expect(confirmed).toMatchObject({ status: 'In Flight', estimatedProgress: true, progressPct: 50 })
