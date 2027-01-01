@@ -104,13 +104,13 @@ export function calcProgress(
   return Math.max(0, Math.min(100, pct))
 }
 
-function progressLabel(pct: number, at: { x: number; y: number }, estimated: boolean): string {
+function progressLabel(pct: number, at: { x: number; y: number }): string {
   const x = Math.max(40, Math.min(560, at.x))
-  return `<text class="arc-pct" x="${x.toFixed(1)}" y="${(at.y - 30).toFixed(1)}" text-anchor="middle" font-size="21" font-weight="800" fill="black">${estimated ? '~' : ''}${Math.round(pct)}%</text>`
+  return `<text class="arc-pct" x="${x.toFixed(1)}" y="${(at.y - 30).toFixed(1)}" text-anchor="middle" font-size="21" font-weight="800" fill="black">${Math.round(pct)}%</text>`
 }
 
 // Remaining route is dotted before departure and solid gray once airborne.
-export function buildArcSvg(progressPct: number | null, showPct = false, inFlight = false, estimated = false): string {
+export function buildArcSvg(progressPct: number | null, showPct = false, inFlight = false): string {
   const P0 = { x: 34, y: 100 }
   const P1 = { x: 300, y: -8 } // control point sets the (gentle) arc height
   const P2 = { x: 566, y: 100 }
@@ -148,6 +148,6 @@ export function buildArcSvg(progressPct: number | null, showPct = false, inFligh
       ${flownPath ? `<circle cx="${P0.x}" cy="${P0.y}" r="8" fill="black" />` : ''}
       ${remainingPath ? `<circle cx="${P2.x}" cy="${P2.y}" r="7" fill="white" stroke="black" stroke-width="4" />` : ''}
       <g transform="translate(${n(mid.c.x)},${n(mid.c.y)}) rotate(${n(angle)})">${planeArcPath(2.6)}</g>
-      ${showPct && progressPct != null ? progressLabel(progressPct, mid.c, estimated) : ''}
+      ${showPct && progressPct != null ? progressLabel(progressPct, mid.c) : ''}
     </svg>`
 }

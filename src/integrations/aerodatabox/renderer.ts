@@ -315,7 +315,7 @@ function globeHtml(f: FlightDisplayData): string | null {
     from: escapeHtml(f.depAirport),
     to: escapeHtml(f.arrAirport),
     progressPct: f.progressPct,
-    pctLabel: showProgressPct(f) ? `${f.estimatedProgress ? '~' : ''}${f.progressPct}%` : undefined,
+    pctLabel: showProgressPct(f) ? `${f.progressPct}%` : undefined,
   })
   if (!svg) return null
 
@@ -363,7 +363,7 @@ function renderFullCard(f: FlightDisplayData, baseUrl: string, assetVersion?: st
         ${airportTime(f, false, 'arc')}
         ${deviationHtml(deviation(f.depDelayMin, f.schedDep), 'stacked', 'arc')}
       </div>
-      ${f.suspended ? '<span class="route-line route-line-remaining"></span>' : buildArcSvg(f.progressPct, showProgressPct(f), isInFlight(f), f.estimatedProgress)}
+      ${f.suspended ? '<span class="route-line route-line-remaining"></span>' : buildArcSvg(f.progressPct, showProgressPct(f), isInFlight(f))}
       <div class="arc-end arc-end--arr">
         <span class="arc-code">${escapeHtml(f.arrAirport || '---')}</span>
         ${airportTime(f, true, 'arc')}
@@ -405,7 +405,7 @@ function renderFlightCard(f: FlightDisplayData, variant: MarkupVariant, baseUrl:
 
   const depDev = deviationHtml(deviation(f.depDelayMin, f.schedDep), 'terse', 'route')
   const arrDev = deviationHtml(deviation(f.delayMin, f.schedEta), 'terse', 'route')
-  const estimate = f.estimatedProgress && showProgressPct(f) ? `<span class="route-estimate">~${f.progressPct}%</span>` : ''
+  const estimate = f.estimatedProgress && showProgressPct(f) ? `<span class="route-estimate">${f.progressPct}%</span>` : ''
   const routeHtml = !hasRoute(f)
     ? ''
     : `
