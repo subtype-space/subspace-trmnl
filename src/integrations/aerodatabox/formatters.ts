@@ -100,8 +100,8 @@ export function calcProgress(
   if (totalDist < 1) return null // airports too close, avoid division issues
 
   const flownDist = haversineKm(fromLat, fromLon, aircraftLat, aircraftLon)
-  const pct = Math.round((flownDist / totalDist) * 100)
-  return Math.max(0, Math.min(100, pct))
+  const remainingDist = haversineKm(aircraftLat, aircraftLon, toLat, toLon)
+  return Math.round((flownDist / (flownDist + remainingDist)) * 100)
 }
 
 function progressLabel(pct: number, at: { x: number; y: number }): string {

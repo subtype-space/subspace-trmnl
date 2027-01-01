@@ -41,6 +41,16 @@ function slerp(a: Vec, b: Vec, t: number): Vec {
 
 const greatCircle = (a: Vec, b: Vec) => Array.from({ length: 41 }, (_, i) => slerp(a, b, i / 40))
 
+// A curve from the airport to the plane that arrives in the direction of the destination.
+// Sharper turns bend less, so a plane that has passed its destination does not draw a loop.
+function flownCurve(from: Vec, plane: Vec, to: Vec): Vec[] {
+  const flown = angleBetween(from, plane)
+  const left = angleBetween(plane, to)
+  const turn = (Math.cos(flown) * Math.cos(left) - dot(from, to)) / (Math.sin(flown) * Math.sin(left)) || 0 // cosine
+  const bend = slerp(plane, to, (-Math.min(flown / 2, left) * Math.max(0, Math.min(1, turn))) / left)
+  return Array.from({ length: 41 }, (_, i) => slerp(slerp(from, bend, i / 40), slerp(bend, plane, i / 40), i / 40))
+}
+
 // Long edges are split so that they follow the curve of the globe.
 const LAND_RINGS: Vec[][] = LAND.split(';').map((line) => {
   let lon = 0
@@ -261,7 +271,7 @@ export function buildGlobeSvg(
 
   const { progressPct } = opts
   const plane = route.plane ? toVec(route.plane.lat, route.plane.lon) : slerp(from, to, progressPct / 100)
-  const flown = greatCircle(from, plane)
+  const flown = flownCurve(from, plane, to)
   const remaining = greatCircle(plane, to)
   const camera = fitCamera([...greatCircle(from, to), ...(route.plane ? [...flown, ...remaining] : [])], FRAMES[variant])
   if (!camera) return null
@@ -270,7 +280,8 @@ export function buildGlobeSvg(
   const a = project(from)
   const b = project(to)
   const p = project(plane)
-  const [tail, nose] = progressPct < 50 ? [p, project(slerp(plane, to, 0.03))] : [project(slerp(plane, from, 0.03)), p]
+  const tail = project(flown.filter((v) => angleBetween(v, plane) > 0.03).pop() ?? from)
+  const nose = project(slerp(plane, to, Math.min(1, 0.03 / (angleBetween(plane, to) || 1))))
   const angle = Math.atan2(nose.y - tail.y, nose.x - tail.x)
 
   // The percentage sits beside the plane, on the upper side of the route.
