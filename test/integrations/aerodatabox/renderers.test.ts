@@ -390,6 +390,16 @@ describe('closest plane', () => {
     expect(half).toContain('<span class="instance">21 km W · Seen 10:18</span>')
   })
 
+  it('shows the home map with the airports when the route cannot be drawn', () => {
+    const tooShort = { from: { lat: 40.64, lon: -73.78 }, to: { lat: 40.69, lon: -74.17 } }
+    for (const over of [{ route: undefined }, { route: tooShort }, { progressPct: null }]) {
+      const html = renderMarkup({ ...sampleFlight, ...over, nearby }, 'full', 'https://example.com')
+      expect(html).toContain('>You</text>')
+      expect(html).toContain('<div class="globe-code">BOS</div>')
+      expect(html).not.toContain('class="arc-svg"')
+    }
+  })
+
   it('keeps the home marker still and puts the plane in its direction, clear of the marker', () => {
     for (const [bearing, dx, dy] of [
       [0, 0, -1],

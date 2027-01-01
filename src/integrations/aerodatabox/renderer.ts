@@ -318,13 +318,16 @@ function hasRoute(f: FlightDisplayData): boolean {
 }
 
 function globeHtml(f: FlightDisplayData): string | null {
-  if (!f.route || f.progressPct == null) return null
-  const svg = buildGlobeSvg(f.route, {
-    from: escapeHtml(f.depAirport),
-    to: escapeHtml(f.arrAirport),
-    progressPct: f.progressPct,
-    pctLabel: showProgressPct(f) ? `${f.progressPct}%` : undefined,
-  })
+  const routeSvg =
+    f.route && f.progressPct != null
+      ? buildGlobeSvg(f.route, {
+          from: escapeHtml(f.depAirport),
+          to: escapeHtml(f.arrAirport),
+          progressPct: f.progressPct,
+          pctLabel: showProgressPct(f) ? `${f.progressPct}%` : undefined,
+        })
+      : null
+  const svg = routeSvg ?? (f.nearby ? buildNearbySvg(f.nearby) : null)
   if (!svg) return null
 
   const end = (arrival: boolean) => {
